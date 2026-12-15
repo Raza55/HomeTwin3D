@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { isDaytime } from '../babylon/SunController';
+import { isDaytime } from '../services/sunPosition';
 import { getSetting, getSettings, updateSettings } from '../services/settingsStore';
 import type { AppSettings } from '../services/settingsStore';
 import { SYSTEM_LOCATION } from '../constants/location';

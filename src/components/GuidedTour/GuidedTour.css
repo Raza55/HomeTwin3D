@@ -91,7 +91,12 @@
   font-size: 10px;
   color: var(--muted);
   letter-spacing: 0.1em;
+  white-space: nowrap;
 }
+
+/* The tooltip takes focus on each step; only its buttons show a focus ring. */
+.tour-tooltip:focus { outline: none; }
+.tour-tooltip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .tour-tooltip-actions {
   display: flex;
@@ -229,4 +234,11 @@
   color: var(--accent);
   margin-bottom: 10px;
   font-weight: 500;
+}
+
+/* Touch screens: 44px buttons. Kept last so it outranks the base button rules above. */
+@media (any-pointer: coarse) {
+  .tour-tooltip-btn { min-height: 44px; font-size: 12px; }
+  .tour-tooltip-footer { gap: 8px; }
+  .tour-tooltip-actions { flex-wrap: wrap; justify-content: flex-end; }
 }

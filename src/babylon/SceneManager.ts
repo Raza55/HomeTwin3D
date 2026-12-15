@@ -354,7 +354,11 @@ export function createScene(
       if (moved) { lastActivity = now; wakeStats.viewMoves++; }
     }
     if (followUpFrames > 0) followUpFrames--;
-    if (changeMonitor.check()) {
+    // The result only matters for the idle frame rate and WebGPU snapshots: while the
+    // user interacts (or inertia moves the view) every frame renders anyway. The
+    // first idle check then reports the accumulated change once.
+    const needsChangeCheck = now - lastActivity > IDLE_AFTER_MS || followUpFrames > 0 || !!snapshot?.active;
+    if (needsChangeCheck && changeMonitor.check()) {
       lastChange = now; followUpFrames = CHANGE_FOLLOW_UP_FRAMES; snapshot?.invalidate();
       const reason = changeMonitor.lastReason.replace(/ .*/, m => m.slice(0, 24));
       wakeStats.changes[reason] = (wakeStats.changes[reason] ?? 0) + 1;

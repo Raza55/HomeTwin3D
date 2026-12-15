@@ -1,10 +1,13 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Lightbulb } from 'lucide-react';
 import ModalHeader from './ModalHeader';
 import ColorWheel, { hslToRgb } from './ColorWheel';
 import { miredToKelvin } from '../utils/color';
+import { whiteChannelLevel } from '../utils/lightWhiteChannel';
 import type { HAState, LightSceneOption } from '../types';
 import { useTranslation } from '../contexts/LanguageContext';
+import { useCommittedSlider, type CommittedSlider } from './useCommittedSlider';
+import { useModalDialog } from './useModalDialog';
 import './LightModal.css';
 
 interface Props {
@@ -13,12 +16,13 @@ interface Props {
   label: string;
   state: HAState | null;
   onClose: () => void;
-  onToggle: (entityId: string) => void;
-  onBrightness: (entityId: string, brightness: number) => void;
-  onColorTemp: (entityId: string, colorTempKelvin: number) => void;
-  onColor: (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) => void;
-  onWhiteChannel: (entityId: string, white: number) => void;
-  onEffect: (entityId: string, effect: string) => void;
+  /** Device commands resolve when HA accepted them and reject on failure (the dialog rolls back). */
+  onToggle: (entityId: string) => Promise<void>;
+  onBrightness: (entityId: string, brightness: number) => Promise<void>;
+  onColorTemp: (entityId: string, colorTempKelvin: number) => Promise<void>;
+  onColor: (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) => Promise<void>;
+  onWhiteChannel: (entityId: string, white: number) => Promise<void>;
+  onEffect: (entityId: string, effect: string) => Promise<void>;
   onActivateScene: (entityId: string) => void;
   sceneOptions: LightSceneOption[];
   doubleTapEntityId?: string;
@@ -74,6 +78,14 @@ function hasAnyMode(modes: Set<string>, candidates: Set<string>): boolean {
   return false;
 }
 
+/** Range input events that end an edit: pointer up or cancel, key up, blur, touch end. */
+function commitProps(slider: CommittedSlider<number>) {
+  const commit = () => slider.onCommit();
+  return { onPointerUp: commit, onPointerCancel: commit, onKeyUp: commit, onBlur: commit, onTouchEnd: commit };
+}
+
+const resolved = () => Promise.resolve();
+
 function supportsBrightnessFromModes(modes: string[]): boolean {
   // Home Assistant color modes except onoff/unknown imply a controllable level.
   return modes.some((mode) => mode !== 'onoff' && mode !== 'unknown');
@@ -124,15 +136,18 @@ export default function LightModal({
   doubleTapState,
 }: Props) {
   const t = useTranslation();
+  // Last values reported by HA; the sliders below show a local draft while editing.
   const [brightness, setBrightness] = useState(255);
   const [colorTempKelvin, setColorTempKelvin] = useState(3000);
   const [whiteValue, setWhiteValue] = useState(0);
   const [hue, setHue] = useState(0);
   const [saturation, setSaturation] = useState(100);
-  const [whiteKelvin, setWhiteKelvin] = useState(4000);
   const [effect, setEffect] = useState('');
   const [isOn, setIsOn] = useState(false);
   const [dtIsOn, setDtIsOn] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useModalDialog(cardRef, visible, onClose);
 
   const modes = useMemo(() => supportedModes(state), [state]);
   const effectList = useMemo(() => {
@@ -151,9 +166,7 @@ export default function LightModal({
     if (a.brightness !== undefined) setBrightness(clamp(a.brightness, 1, 255));
     const kelvin = toNumber(a.color_temp_kelvin) ?? (a.color_temp !== undefined ? miredToKelvin(a.color_temp) : null);
     if (kelvin) {
-      const nextKelvin = clamp(kelvin, minKelvin, maxKelvin);
-      setColorTempKelvin(nextKelvin);
-      setWhiteKelvin(nextKelvin);
+      setColorTempKelvin(clamp(kelvin, minKelvin, maxKelvin));
     }
     if (a.hs_color) {
       setHue(Math.round(a.hs_color[0]));
@@ -163,7 +176,8 @@ export default function LightModal({
       setHue(next.h);
       setSaturation(next.s);
     }
-    if (a.white_value !== undefined) setWhiteValue(clamp(a.white_value, 0, 255));
+    const whiteLevel = whiteChannelLevel(a);
+    if (whiteLevel !== null) setWhiteValue(whiteLevel);
     if (typeof a.effect === 'string') setEffect(a.effect);
   }, [state, entityId, minKelvin, maxKelvin]);
 
@@ -171,85 +185,46 @@ export default function LightModal({
     setDtIsOn(doubleTapState?.state === 'on');
   }, [doubleTapState]);
 
+  useEffect(() => { setActionFailed(false); }, [entityId]);
+
+  // Throttled while dragging, final value on release, HA echo ignored meanwhile.
+  const bright = useCommittedSlider(brightness, (v) => entityId ? onBrightness(entityId, v) : resolved(), undefined, entityId);
+  const kelvin = useCommittedSlider(colorTempKelvin, (v) => entityId ? onColorTemp(entityId, v) : resolved(), undefined, entityId);
+  const white = useCommittedSlider(whiteValue, (v) => entityId ? onWhiteChannel(entityId, v) : resolved(), undefined, entityId);
+  const hueSlider: CommittedSlider<number> = useCommittedSlider(hue, (h: number): Promise<void> => entityId
+    ? onColor(entityId, hslToRgb(h), bright.value, { h, s: satSlider.value }) : resolved(), undefined, entityId);
+  const satSlider: CommittedSlider<number> = useCommittedSlider(saturation, (s: number): Promise<void> => entityId
+    ? onColor(entityId, hslToRgb(hueSlider.value), bright.value, { h: hueSlider.value, s }) : resolved(), undefined, entityId);
+
   const handleDoubleTapToggle = useCallback(() => {
     if (!doubleTapEntityId) return;
-    onToggle(doubleTapEntityId);
-    setDtIsOn((prev) => !prev);
-  }, [doubleTapEntityId, onToggle]);
+    const previous = dtIsOn;
+    setDtIsOn(!previous);
+    setActionFailed(false);
+    onToggle(doubleTapEntityId).catch(() => { setDtIsOn(previous); setActionFailed(true); });
+  }, [doubleTapEntityId, dtIsOn, onToggle]);
 
   const handleToggle = useCallback(() => {
     if (!entityId) return;
-    onToggle(entityId);
-    setIsOn((prev) => !prev);
-  }, [entityId, onToggle]);
-
-  const handleBrightness = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const val = parseInt(e.target.value);
-      setBrightness(val);
-      if (entityId) onBrightness(entityId, val);
-    },
-    [entityId, onBrightness],
-  );
-
-  const handleTemp = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const val = parseInt(e.target.value);
-      setColorTempKelvin(val);
-      setWhiteKelvin(val);
-      if (entityId) onColorTemp(entityId, val);
-    },
-    [entityId, onColorTemp],
-  );
-
-  const handleWhite = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const val = parseInt(e.target.value);
-      setWhiteValue(val);
-      if (entityId) onWhiteChannel(entityId, val);
-    },
-    [entityId, onWhiteChannel],
-  );
-
-  const handleHueChange = useCallback(
-    (h: number) => {
-      setHue(h);
-      if (!entityId) return;
-      const rgb = hslToRgb(h);
-      onColor(entityId, rgb, brightness, { h, s: saturation });
-    },
-    [entityId, brightness, saturation, onColor],
-  );
-
-  const handleSaturation = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const next = parseInt(e.target.value);
-      setSaturation(next);
-      if (!entityId) return;
-      const rgb = hslToRgb(hue);
-      onColor(entityId, rgb, brightness, { h: hue, s: next });
-    },
-    [entityId, hue, brightness, onColor],
-  );
-
-  const handleWhiteKelvin = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const k = parseInt(e.target.value);
-      setWhiteKelvin(k);
-      if (!entityId) return;
-      onColorTemp(entityId, k);
-    },
-    [entityId, onColorTemp],
-  );
+    const previous = isOn;
+    setIsOn(!previous);
+    setActionFailed(false);
+    onToggle(entityId).catch(() => { setIsOn(previous); setActionFailed(true); });
+  }, [entityId, isOn, onToggle]);
 
   const handleEffect = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       const next = e.target.value;
+      const previous = effect;
       setEffect(next);
-      if (entityId && next) onEffect(entityId, next);
+      if (!entityId || !next) return;
+      setActionFailed(false);
+      onEffect(entityId, next).catch(() => { setEffect(previous); setActionFailed(true); });
     },
-    [entityId, onEffect],
+    [entityId, effect, onEffect],
   );
+
+  const commandFailed = actionFailed || [bright, kelvin, white, hueSlider, satSlider].some((slider) => slider.error);
 
   const handleScene = useCallback(
     (sceneId: string) => {
@@ -268,43 +243,42 @@ export default function LightModal({
   return (
     <div
       className={`modal-backdrop${visible ? ' visible' : ''}`}
+      aria-hidden={!visible}
+      {...{ inert: visible ? undefined : '' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-      }}
     >
-      <div className="light-modal modal-card">
+      <div ref={cardRef} className="light-modal modal-card" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
         <ModalHeader
           icon={<Lightbulb size={18} strokeWidth={1.7} />}
           active={isOn}
           title={label}
-          subtitle={isOn ? `${t('common.on')} · ${Math.round(brightness / 2.55)} %` : t('common.off')}
+          subtitle={isOn ? `${t('common.on')} · ${Math.round(bright.value / 2.55)} %` : t('common.off')}
           hint={entityId ?? undefined}
           onClose={onClose}
         />
 
         <div className="modal-body">
+          {commandFailed && <p className="modal-error" role="alert">{t('modal.commandFailed')}</p>}
+
           {/* Toggle */}
           <div className="modal-row">
-            <span className="modal-label">{t('modal.power')}</span>
-            <label className="toggle-switch">
-              <input type="checkbox" checked={isOn} onChange={handleToggle} />
-              <div className="toggle-track" />
-              <div className="toggle-thumb" />
-            </label>
+            <span className="modal-label" id="light-modal-power">{t('modal.power')}</span>
+            <button type="button" className="toggle-switch" role="switch" aria-checked={isOn} aria-labelledby="light-modal-power" onClick={handleToggle}>
+              <span className="toggle-track" />
+              <span className="toggle-thumb" />
+            </button>
           </div>
 
           {/* Double-tap entity toggle */}
           {doubleTapEntityId && (
             <div className="modal-row">
-              <span className="modal-label">{doubleTapEntityId.split('.')[1]?.replace(/_/g, ' ') || doubleTapEntityId}</span>
-              <label className="toggle-switch">
-                <input type="checkbox" checked={dtIsOn} onChange={handleDoubleTapToggle} />
-                <div className="toggle-track" />
-                <div className="toggle-thumb" />
-              </label>
+              <span className="modal-label" id="light-modal-double-tap">{doubleTapEntityId.split('.')[1]?.replace(/_/g, ' ') || doubleTapEntityId}</span>
+              <button type="button" className="toggle-switch" role="switch" aria-checked={dtIsOn} aria-labelledby="light-modal-double-tap" onClick={handleDoubleTapToggle}>
+                <span className="toggle-track" />
+                <span className="toggle-thumb" />
+              </button>
             </div>
           )}
 
@@ -314,16 +288,18 @@ export default function LightModal({
               <div className="slider-header">
                 <span className="modal-label">{t('modal.brightness')}</span>
                 <span className="slider-value">
-                  {Math.round((brightness / 255) * 100)}%
+                  {Math.round((bright.value / 255) * 100)}%
                 </span>
               </div>
               <input
                 type="range"
                 className="modal-slider brightness"
+                aria-label={t('modal.brightness')}
                 min={1}
                 max={255}
-                value={brightness}
-                onChange={handleBrightness}
+                value={bright.value}
+                onChange={(e) => bright.onChange(parseInt(e.target.value))}
+                {...commitProps(bright)}
               />
             </div>
           )}
@@ -334,16 +310,18 @@ export default function LightModal({
               <div className="slider-header">
                 <span className="modal-label">{t('modal.temperature')}</span>
                 <span className="slider-value">
-                  {colorTempKelvin}K
+                  {kelvin.value}K
                 </span>
               </div>
               <input
                 type="range"
                 className="modal-slider warmcold"
+                aria-label={t('modal.temperature')}
                 min={minKelvin}
                 max={maxKelvin}
-                value={colorTempKelvin}
-                onChange={handleTemp}
+                value={kelvin.value}
+                onChange={(e) => kelvin.onChange(parseInt(e.target.value))}
+                {...commitProps(kelvin)}
               />
             </div>
           )}
@@ -353,34 +331,38 @@ export default function LightModal({
             <div className="color-section">
               <span className="modal-label">{t('modal.color')}</span>
               <div className="hue-ring-wrap">
-                <ColorWheel hue={hue} onChange={handleHueChange} />
+                <ColorWheel hue={hueSlider.value} onInput={hueSlider.onChange} onChange={(h) => hueSlider.onCommit(h)} />
               </div>
               <div className="modal-slider-wrap">
                 <div className="slider-header">
                   <span className="modal-label">{t('modal.saturation')}</span>
-                  <span className="slider-value">{saturation}%</span>
+                  <span className="slider-value">{satSlider.value}%</span>
                 </div>
                 <input
                   type="range"
                   className="modal-slider saturation"
+                  aria-label={t('modal.saturation')}
                   min={0}
                   max={100}
-                  value={saturation}
-                  onChange={handleSaturation}
+                  value={satSlider.value}
+                  onChange={(e) => satSlider.onChange(parseInt(e.target.value))}
+                  {...commitProps(satSlider)}
                 />
               </div>
               <div className="modal-slider-wrap">
                 <div className="slider-header">
                   <span className="modal-label">{t('modal.whiteTone')}</span>
-                  <span className="slider-value">{whiteKelvin}K</span>
+                  <span className="slider-value">{kelvin.value}K</span>
                 </div>
                 <input
                   type="range"
                   className="modal-slider warmcold"
+                  aria-label={t('modal.whiteTone')}
                   min={minKelvin}
                   max={maxKelvin}
-                  value={whiteKelvin}
-                  onChange={handleWhiteKelvin}
+                  value={kelvin.value}
+                  onChange={(e) => kelvin.onChange(parseInt(e.target.value))}
+                  {...commitProps(kelvin)}
                 />
               </div>
             </div>
@@ -395,16 +377,18 @@ export default function LightModal({
                   &zwnj;
                 </span>
                 <span className="slider-value">
-                  {Math.round((whiteValue / 255) * 100)}%
+                  {Math.round((white.value / 255) * 100)}%
                 </span>
               </div>
               <input
                 type="range"
                 className="modal-slider white"
+                aria-label={t('modal.whiteChannel')}
                 min={0}
                 max={255}
-                value={whiteValue}
-                onChange={handleWhite}
+                value={white.value}
+                onChange={(e) => white.onChange(parseInt(e.target.value))}
+                {...commitProps(white)}
               />
             </div>
           )}
@@ -412,7 +396,7 @@ export default function LightModal({
           {showEffects && (
             <div className="modal-slider-wrap">
               <span className="modal-label">{t('modal.effect')}</span>
-              <select className="modal-select" value={effect} onChange={handleEffect}>
+              <select className="modal-select" aria-label={t('modal.effect')} value={effect} onChange={handleEffect}>
                 <option value="">{t('common.none')}</option>
                 {effectList.map((item) => (
                   <option key={item} value={item}>{item}</option>

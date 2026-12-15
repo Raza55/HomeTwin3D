@@ -1,3 +1,27 @@
+// Some callers run per frame (marker layout): the query is parsed only when it
+// changes and the pointer capability is cached until the next resize.
+let cachedSearch: string | null = null;
+let cachedQuery: URLSearchParams | null = null;
+function query(): URLSearchParams {
+  const search = window.location.search;
+  if (!cachedQuery || search !== cachedSearch) { cachedSearch = search; cachedQuery = new URLSearchParams(search); }
+  return cachedQuery;
+}
+
+let touchCapable: boolean | null = null;
+let resizeHooked = false;
+function hasTouchInput(): boolean {
+  if (touchCapable === null) {
+    touchCapable = (window.matchMedia?.('(any-pointer: coarse)').matches ?? false) || (navigator.maxTouchPoints ?? 0) > 1;
+    if (!resizeHooked && typeof window.addEventListener === 'function') {
+      resizeHooked = true;
+      // A keyboard case or an external pointer can change it; re-read after a resize.
+      window.addEventListener('resize', () => { touchCapable = null; }, { passive: true });
+    }
+  }
+  return touchCapable;
+}
+
 /**
  * Tablets and phones get the lighter rendering tier (fewer lamps per surface,
  * no clustered lighting, capped pixel ratio and textures): they are GPU- and
@@ -7,10 +31,10 @@
  */
 export function isTabletClass(): boolean {
   if (typeof window === 'undefined') return false;
-  const requested = new URLSearchParams(window.location.search).get('device');
+  const requested = query().get('device');
   if (requested === 'tablet') return true;
   if (requested === 'desktop') return false;
-  return (window.matchMedia?.('(any-pointer: coarse)').matches ?? false) || (navigator.maxTouchPoints ?? 0) > 1;
+  return hasTouchInput();
 }
 
 /**
@@ -20,7 +44,7 @@ export function isTabletClass(): boolean {
  */
 export function reducedEffects(): boolean {
   if (typeof window === 'undefined') return false;
-  return isTabletClass() && new URLSearchParams(window.location.search).get('fx') !== 'full';
+  return isTabletClass() && query().get('fx') !== 'full';
 }
 
 /**
@@ -31,7 +55,7 @@ export function reducedEffects(): boolean {
  */
 export function markerSizeScale(): number {
   if (typeof window === 'undefined') return 1;
-  const requested = Number(new URLSearchParams(window.location.search).get('iconscale'));
+  const requested = Number(query().get('iconscale'));
   if (requested >= 0.5 && requested <= 2) return requested;
   if (!isTabletClass()) return 1;
   return Math.min(1.4, Math.max(1, Math.min(window.innerWidth, window.innerHeight) / 760));

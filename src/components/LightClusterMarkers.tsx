@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useLatest, useMapMarkers } from './useMapMarkers';
-import { getActiveHAConnection } from '../services/haWebSocket';
+import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
 import { Lightbulb, LockKeyhole } from 'lucide-react';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
@@ -83,7 +83,7 @@ export default function LightClusterMarkers({scene,config,meshes,states,onOpen,o
         const ha=getActiveHAConnection(),current=latestStates.current;
         if(!ha?.isConnected||group.some(l=>isHueSyncLocked(l.entityId,current))||group.every(l=>!current[l.entityId]||current[l.entityId].state==='unavailable'))return false;
         const on=group.some(l=>current[l.entityId]?.state==='on');
-        for(const l of group)void ha.callService(l.entityId.split('.')[0],on?'turn_off':'turn_on',l.entityId);
+        for(const l of group)void sendActiveCommand(l.entityId.split('.')[0],on?'turn_off':'turn_on',l.entityId);
         return true;
       },
       anchor:(out:Vector3)=>{

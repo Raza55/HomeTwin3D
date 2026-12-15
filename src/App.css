@@ -14,7 +14,8 @@
   --border:    #1a2236;
   --border2:   #243044;
   --text:      #e2e8f0;
-  --muted:     #64748b;
+  /* At least 4.5:1 for small secondary text on --surface and --bg. */
+  --muted:     #8b9bb0;
   --accent:    #38bdf8;
   --accent-dim:#0f3a52;
   --green:     #4ade80;
@@ -64,6 +65,8 @@ body {
   overflow: hidden;
   width: 100vw;
   height: 100vh;
+  /* iPhone Safari: 100vh is the large viewport, which puts bottom controls under the toolbar. */
+  height: 100dvh;
 }
 
 #root {
@@ -81,4 +84,35 @@ body {
   min-height: 100dvh;
   font: 500 1.1rem system-ui, sans-serif;
   color: var(--text, #e2e8f0);
+}
+
+/* Light dialog colours follow the theme tokens, so the switch and the effect
+   list stay readable in the light theme. The :root prefix outranks the
+   component styles, which load later; the checked switch colours still win. */
+:root .toggle-track { background: var(--border2); }
+:root .toggle-thumb { background: var(--muted); }
+:root .modal-select { background: var(--bg); color: var(--text); }
+:root .slider-value { color: var(--muted); }
+:root .modal-label { font-size: 11px; }
+
+/* iPhone Safari: detail dialogs fit the visible viewport, not the large one. */
+@supports (height: 100dvh) {
+  :root .light-modal { max-height: calc(100dvh - 32px); }
+  :root .modal-body { max-height: calc(100dvh - 104px); }
+  :root .indicator-modal { max-height: 85dvh; }
+}
+
+/* iOS Safari zooms the page into fields under 16px. Only touch screens get the
+   larger text, so the dense desktop look stays. Calendar, settings and
+   onboarding fields are handled in their own styles. */
+@media (any-pointer: coarse) {
+  html .modal-select,
+  html .vacuum-popup select,
+  html .coffee-popup select,
+  html .hue-sync-scenes select,
+  html .appliance-controls select,
+  html .it-popup input,
+  html .it-popup select {
+    font-size: max(16px, 1em);
+  }
 }

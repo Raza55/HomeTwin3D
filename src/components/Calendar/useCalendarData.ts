@@ -55,15 +55,19 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
     setTimeout(() => setGeneration(g => g + 1), 4000);
   }, []);
 
+  // Calendars whose subscription failed; they keep their last good events
+  const [failing, setFailing] = useState<string[]>([]);
   const startMs = start.getTime(), endMs = end.getTime();
   const hiddenKey = hidden.join('|');
   useEffect(() => {
-    if (!backend || !calendars.length) return;
+    if (!backend || !calendars.length) { setFailing([]); return; }
     const visible = calendars.filter(c => !hidden.includes(c.entityId));
     setByCalendar(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => visible.some(c => c.entityId === id))));
+    setFailing(prev => prev.filter(id => visible.some(c => c.entityId === id)));
     const unsubs = visible.map(c => backend.subscribe(c.entityId, new Date(startMs), new Date(endMs), events => {
       setByCalendar(prev => ({ ...prev, [c.entityId]: events }));
-    }));
+      setFailing(prev => (prev.includes(c.entityId) ? prev.filter(id => id !== c.entityId) : prev));
+    }, () => setFailing(prev => (prev.includes(c.entityId) ? prev : [...prev, c.entityId]))));
     return () => unsubs.forEach(u => u());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, calendars, startMs, endMs, hiddenKey, generation]);
@@ -72,5 +76,6 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
     () => presentCalendarEvents(Object.values(byCalendar).flat(), installation.calendarOwners),
     [byCalendar],
   );
-  return { backend, calendars, events, status, refresh };
+  const failingCalendars = useMemo(() => calendars.filter(c => failing.includes(c.entityId)), [calendars, failing]);
+  return { backend, calendars, events, status, refresh, failingCalendars };
 }

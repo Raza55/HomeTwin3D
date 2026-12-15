@@ -4,11 +4,17 @@ export type HomeStatus = 'home' | 'away' | 'warning' | 'unknown';
 
 const WARNING_CLASSES = new Set(['problem', 'safety', 'smoke', 'gas', 'moisture', 'carbon_monoxide', 'battery', 'tamper']);
 let qnapStatusEntities = new Set<string>();
+let companionAppEntities = new Set<string>();
 
-/** QNAP's aggregate warning is advisory; keep explicit error/fault states important. */
+/**
+ * QNAP's aggregate warning is advisory; keep explicit error/fault states important.
+ * Phone and tablet batteries of the Companion app (platform mobile_app) drop
+ * below 20 % every day and are not a household warning.
+ */
 export function setHomeStatusRegistry(entries: { entity_id: string; platform?: string; original_name?: string | null }[]): void {
   qnapStatusEntities = new Set(entries.filter(entry => entry.platform === 'qnap'
     && entry.original_name?.toLowerCase() === 'status').map(entry => entry.entity_id));
+  companionAppEntities = new Set(entries.filter(entry => entry.platform === 'mobile_app').map(entry => entry.entity_id));
 }
 
 /** Semantic HA states only: an open window or a powered-on device is not an alarm. */
@@ -19,6 +25,7 @@ export function homeWarningKind(state: HAState): string | undefined {
   if (id.startsWith('alert.')) return value === 'on' ? 'alert' : undefined;
   if (id.startsWith('alarm_control_panel.')) return value === 'triggered' ? 'alarm' : undefined;
   if (id.startsWith('sensor.') && attributes.device_class === 'battery' && attributes.unit_of_measurement === '%') {
+    if (companionAppEntities.has(id)) return undefined;
     const level = value.trim() ? Number(value) : NaN;
     return Number.isFinite(level) && level >= 0 && level <= 20 ? 'battery' : undefined;
   }

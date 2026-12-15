@@ -6,6 +6,7 @@ import LucideIcon from './LucideIcon';
 import { FormPanel, AccordionSection } from './FormPanel';
 import EntityPicker, { type HAEntityOption } from './EntityPicker';
 import { useTranslation } from '../contexts/LanguageContext';
+import { NumberDraftInput } from './EditorSliderControls';
 
 const ANIMATION_OPTIONS: DisplayAnimation[] = ['spin', 'pulse', 'glow', 'bounce', 'flash'];
 
@@ -616,13 +617,12 @@ const DisplayForm = forwardRef<DisplayFormHandle, Props>(function DisplayForm({
                 value={value}
                 onChange={(e) => set(parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 min={0.05}
                 value={value}
-                onChange={(e) => set(parseFloat(e.target.value) || 0.05)}
+                onValueChange={(v) => set(v)}
               />
             </div>
           );
@@ -646,14 +646,13 @@ const DisplayForm = forwardRef<DisplayFormHandle, Props>(function DisplayForm({
               value={value}
               onChange={(e) => handleNormalChange(axis, parseFloat(e.target.value))}
             />
-            <input
-              type="number"
+            <NumberDraftInput
               className="pos-num"
               step={0.01}
               min={-1}
               max={1}
               value={value}
-              onChange={(e) => handleNormalChange(axis, parseFloat(e.target.value) || 0)}
+              onValueChange={(v) => handleNormalChange(axis, v)}
             />
           </div>
         ))}
@@ -766,12 +765,11 @@ const DisplayForm = forwardRef<DisplayFormHandle, Props>(function DisplayForm({
                 value={position[babylonAxis]}
                 onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 value={position[babylonAxis]}
-                onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value) || 0)}
+                onValueChange={(v) => handlePosChange(babylonAxis, v)}
               />
             </div>
           );

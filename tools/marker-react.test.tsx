@@ -1,7 +1,7 @@
-import { Profiler, StrictMode } from 'react';
+import { Profiler, StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { MeshBuilder, NullEngine, Scene } from '@babylonjs/core';
+import { MeshBuilder, NullEngine, Quaternion, Scene, TransformNode } from '@babylonjs/core';
 import { isEntityStateWatched, notifyEntityStates, useEntityStatesVersion } from '../src/services/entityStateSignal';
 import { HUE_SYNC_AREA, HUE_SYNC_AREA_NAME, HUE_SYNC_MEMBERS, HUE_SYNC_SWITCH } from '../src/services/hueSync';
 import LightClusterMarkers from '../src/components/LightClusterMarkers';
@@ -10,6 +10,7 @@ import WaterLeakMarkers from '../src/components/WaterLeakMarkers';
 import ApplianceMarkers from '../src/components/ApplianceMarkers';
 import TVDialControl from '../src/components/TVDialControl';
 import BlindQuickControls from '../src/components/BlindQuickControls';
+import DoorStatus from '../src/components/DoorStatus';
 import { TV_DIAL_AUTOMATION } from '../src/services/tvDial';
 import { LIVING_ROOM_TV } from '../src/services/tvMedia';
 import { installationEntity } from '../src/services/installationConfig';
@@ -137,8 +138,34 @@ export async function runMarkerTests() {
     check(host.textContent?.includes('Alle aufwachen'), 'closed shutters must offer wake-up action');
     states['cover.other'] = state('cover.other', 'opening', { supported_features: 15 }); await signal('cover.other');
     check(host.querySelector<HTMLButtonElement>('.blind-sleep-button')?.disabled && host.textContent?.includes('Rollos fahren'), 'other shutters must update batch movement lock');
+    // A state snapshot (connect or reconnect) changes neither config nor connected:
+    // only the broadcast signal tells the door rigs to re-pose.
+    const doorEntity = 'input_boolean.test_door';
+    const doorNode = new TransformNode('test-door', scene);
+    doorNode.metadata = { gltf: { extras: { ha_id: 'door-test', ha_door: { hinge: [0, 0, 0], swingAxis: [0, 1, 0], tiltAxis: [1, 0, 0], swingDegrees: 90, tiltDegrees: 10 } } } };
+    const doorConfig = { ...config, model: { scale: 1, floorplan: { objects: [{ id: 'door-test', label: 'Door', entityId: doorEntity, position: { x: 0, y: 0, z: 0 }, door: { kind: 'entrance' } }] } } } as unknown as AppConfig;
+    // Same flow as the Dashboard: the snapshot replaces the states object and bumps a
+    // counter from a socket message (outside a React event); the broadcast follows
+    // the commit, because a signal render alone would still see the old object.
+    const snapshot: { apply?: () => void } = {};
+    function SnapshotOwner() {
+      const statesRef = useRef<Record<string, HAState>>({});
+      const signalAfterCommit = useRef(false);
+      const [, refresh] = useState(0);
+      snapshot.apply = () => {
+        statesRef.current = { [doorEntity]: state(doorEntity, 'on') };
+        signalAfterCommit.current = true;
+        refresh(n => n + 1);
+      };
+      useEffect(() => { if (!signalAfterCommit.current) return; signalAfterCommit.current = false; notifyEntityStates(); });
+      return <DoorStatus scene={scene} config={doorConfig} states={statesRef.current} connected={true} />;
+    }
+    render(<SnapshotOwner />);
+    check(!doorNode.rotationQuaternion || doorNode.rotationQuaternion.equals(Quaternion.Identity()), 'door without state keeps its pose');
+    await new Promise<void>(resolve => setTimeout(() => { snapshot.apply!(); resolve(); }, 0)); await settle();
+    check(doorNode.rotationQuaternion && !doorNode.rotationQuaternion.equals(Quaternion.Identity()), 'snapshot broadcast must pose an open door');
     render(null);
     check(!isEntityStateWatched(water) && !isEntityStateWatched(id), 'all interests must clean up');
-    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls';
+    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls, door snapshot';
   } finally { root.unmount(); scene.dispose(); engine.dispose(); host.remove(); }
 }

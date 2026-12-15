@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, Check, Mic, Plus, RefreshCw, ShoppingCart, StopCircle, ListChecks, PencilLine } from 'lucide-react';
+import { ArrowLeft, Check, Mic, Plus, RefreshCw, ShoppingCart, StopCircle, ListChecks, PencilLine, Trash2, Undo2 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useSimulationMode } from '../../contexts/SimulationModeContext';
-import { parseShoppingInput, shoppingSuggestions } from '../../services/shopping';
+import { parseShoppingInput, shoppingSuggestions, type ShoppingItem } from '../../services/shopping';
 import { useShopping } from './useShopping';
 import ShoppingGroups, { ShoppingCategoryIcon } from './ShoppingGroups';
 import ShoppingPictures from './ShoppingPictures';
@@ -31,6 +31,11 @@ export default function ShoppingPage() {
   const [speechError, setSpeechError] = useState('');
   const [notice, setNotice] = useState('');
   const [shoppingMode, setShoppingMode] = useState(false);
+  /** Summary of the last removed open item; re-added on undo within a few seconds. */
+  const [undo, setUndo] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const undoTimer = useRef<ReturnType<typeof setTimeout>>();
+  const clearTimer = useRef<ReturnType<typeof setTimeout>>();
   const input = useRef<HTMLTextAreaElement>(null);
   const recognition = useRef<Recognition | null>(null);
   const Speech = (window as SpeechWindow).SpeechRecognition ?? (window as SpeechWindow).webkitSpeechRecognition;
@@ -46,6 +51,7 @@ export default function ShoppingPage() {
   useEffect(() => () => {
     const r = recognition.current;
     if (r) { r.onresult = r.onerror = r.onend = null; r.abort(); }
+    clearTimeout(undoTimer.current); clearTimeout(clearTimer.current);
   }, []);
 
   function dictate() {
@@ -62,9 +68,37 @@ export default function ShoppingPage() {
     r.onend = () => { setListening(false); input.current?.focus(); };
     try { r.start(); setListening(true); } catch { r.onerror(); }
   }
+  function offerUndo(summary: string | null) {
+    clearTimeout(undoTimer.current);
+    setUndo(summary);
+    if (summary) undoTimer.current = setTimeout(() => setUndo(null), 6000);
+  }
+  async function removeItem(item: ShoppingItem) {
+    setNotice(''); offerUndo(null);
+    if (await data.remove([item])) {
+      setNotice(txt(`Entfernt: ${item.summary}`, `Removed: ${item.summary}`));
+      offerUndo(item.summary);
+    }
+  }
+  async function undoRemove() {
+    const summary = undo;
+    offerUndo(null);
+    if (summary && await data.add(summary, true)) setNotice(txt('Wieder auf der Liste.', 'Back on your list.'));
+  }
+  async function clearCompleted() {
+    clearTimeout(clearTimer.current);
+    if (!confirmClear) {
+      // Two steps instead of a system dialog: the first tap only arms the button for a few seconds.
+      setConfirmClear(true);
+      clearTimer.current = setTimeout(() => setConfirmClear(false), 4000);
+      return;
+    }
+    setConfirmClear(false); setNotice(''); offerUndo(null);
+    if (await data.removeCompleted()) setNotice(txt('Erledigte Artikel entfernt.', 'Completed items removed.'));
+  }
   async function submit(text: string, clear: boolean) {
     if (!parseShoppingInput(text).length) return;
-    setNotice('');
+    setNotice(''); offerUndo(null);
     if (await data.add(text)) {
       if (clear) setDraft('');
       setNotice(txt('Auf der Liste.', 'On your list.'));
@@ -95,7 +129,7 @@ export default function ShoppingPage() {
 
       <section className="shopping-source" aria-label={txt('Listenauswahl', 'List selection')}>
         <label htmlFor="shopping-list">{txt('Deine Liste', 'Your list')}</label>
-        <select id="shopping-list" value={data.list} disabled={data.busy || listening} onChange={e => { data.select(e.target.value); setNotice(''); }}>
+        <select id="shopping-list" value={data.list} disabled={data.busy || listening} onChange={e => { data.select(e.target.value); setNotice(''); offerUndo(null); setConfirmClear(false); }}>
           <option value="local">{txt('Nur auf diesem Gerät', 'Only on this device')}</option>
           {!data.local && !data.lists.some(l => l.id === data.list) && <option value={data.list}>{txt('Gespeicherte Liste (nicht erreichbar)', 'Saved list (unavailable)')}</option>}
           {data.lists.map(l => <option key={l.id} value={l.id}>{l.name}{l.available ? '' : txt(' (nicht verfügbar)', ' (unavailable)')}</option>)}
@@ -133,12 +167,20 @@ export default function ShoppingPage() {
         setNotice(txt('In der Eingabe vorbereitet – prüfen und hinzufügen.', 'Prepared in the input — review and add.'));
       }} />
       {data.error && <p className="shopping-error" role="alert">{data.error}</p>}
-      <p className="shopping-notice" role="status">{data.busy ? txt('Wird gespeichert …', 'Saving …') : notice}</p>
+      <div className="shopping-notice-row">
+        <p className="shopping-notice" role="status">{data.busy ? txt('Wird gespeichert …', 'Saving …') : notice}</p>
+        {undo && !data.busy && <button type="button" disabled={!data.canAdd} onClick={() => void undoRemove()}><Undo2 size={18} aria-hidden="true" />{txt('Rückgängig', 'Undo')}</button>}
+      </div>
       <section className="shopping-items" aria-label={txt('Einkäufe', 'Groceries')}>
         <div className="shopping-section-title"><h2>{txt('Noch besorgen', 'To buy')}</h2><span>{open.length}</span></div>
         {!open.length && <div className="shopping-empty"><ShoppingCart size={38} /><p>{data.loaded ? txt('Alles auf der Liste erledigt.', 'Everything checked off.') : txt('Noch keine Artikel geladen.', 'No items loaded yet.')}</p><span>{txt('Oben Artikel eingeben oder einen Vorschlag antippen.', 'Type an item above or tap a suggestion.')}</span></div>}
-        <ShoppingGroups key={data.list} list={data.list} items={open} de={de} disabled={!data.canUpdate || data.busy} onToggle={item => void data.toggle(item)} />
-        {done.length > 0 && <details className="shopping-done"><summary>{txt('Erledigt', 'Completed')} · {done.length}</summary>{done.map(item => <button className="shopping-row" key={item.uid} type="button" role="checkbox" aria-checked={true} disabled={!data.canUpdate || data.busy} onClick={() => void data.toggle(item)}><Check size={25} /><span>{item.summary}</span></button>)}</details>}
+        <ShoppingGroups key={data.list} list={data.list} items={open} de={de} disabled={item => !data.canUpdate || data.pending.has(item.uid)} onToggle={item => void data.toggle(item)}
+          onRemove={data.canDelete ? { disabled: item => data.busy || data.pending.has(item.uid), remove: item => void removeItem(item) } : undefined} />
+        {done.length > 0 && <details className="shopping-done"><summary>{txt('Erledigt', 'Completed')} · {done.length}</summary>{done.map(item => <button className="shopping-row" key={item.uid} type="button" role="checkbox" aria-checked={true} disabled={!data.canUpdate || data.pending.has(item.uid)} onClick={() => void data.toggle(item)}><Check size={25} /><span>{item.summary}</span></button>)}
+          {data.canDelete && <button type="button" className={`shopping-clear-done${confirmClear ? ' armed' : ''}`} disabled={data.busy || listening} onClick={() => void clearCompleted()}>
+            <Trash2 size={19} aria-hidden="true" />{confirmClear ? txt('Wirklich entfernen?', 'Really remove?') : txt('Erledigte entfernen', 'Remove completed')}
+          </button>}
+        </details>}
       </section>
 
       <details className="shopping-help"><summary>{txt('Google-Sync, Sprache & Handy', 'Google sync, voice & mobile')}</summary>

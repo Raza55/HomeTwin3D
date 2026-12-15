@@ -47,11 +47,14 @@ export default defineConfig(({ mode, command }) => {
   const tlsDir = '.private/tls';
   const lanTls = existsSync(`${tlsDir}/lan.key`) && existsSync(`${tlsDir}/lan.crt`)
     ? { key: readFileSync(`${tlsDir}/lan.key`), cert: readFileSync(`${tlsDir}/lan.crt`) } : undefined;
+  // One stamp per build: compiled into the app and written to version.json, which
+  // open tablets poll to notice a newer version (src/services/buildWatch.ts).
+  const buildStamp = command === 'build' ? new Date().toLocaleString('sv-SE').slice(0, 16) : 'dev';
 
   return {
     base: basePath,
     // Build time in the perf overlay shows which bundle a device really runs (service worker caches).
-    define: { __HOMETWIN_INSTALLATION__: JSON.stringify(local), __HOMETWIN_BUILD__: JSON.stringify(command === 'build' ? new Date().toLocaleString('sv-SE').slice(0, 16) : 'dev') },
+    define: { __HOMETWIN_INSTALLATION__: JSON.stringify(local), __HOMETWIN_BUILD__: JSON.stringify(buildStamp) },
     resolve: {
       dedupe: ['react', 'react-dom'],
     },
@@ -67,6 +70,13 @@ export default defineConfig(({ mode, command }) => {
             res.setHeader('content-type', 'application/x-x509-ca-cert');
             res.end(readFileSync(`${tlsDir}/ca.crt`));
           });
+        },
+      },
+      {
+        name: 'hometwin-version-json',
+        apply: 'build',
+        generateBundle() {
+          this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: buildStamp }) });
         },
       },
       VitePWA({
@@ -131,8 +141,12 @@ export default defineConfig(({ mode, command }) => {
     build: {
       modulePreload: {
         resolveDependencies(_url, deps) {
+          // Opening the board or editor: fetch the Babylon core in parallel with the
+          // page chunk instead of after it. On-demand Babylon parts are only reached
+          // through Babylon's own import() calls, so they never appear in this list.
+          const page = deps.some(dep => dep.includes('Dashboard-') || dep.includes('ConfigEditor-'));
           return deps.filter((dep) =>
-            !dep.includes('vendor-babylon-') &&
+            (page || !dep.includes('vendor-babylon-')) &&
             !dep.includes('Dashboard-') &&
             !dep.includes('ConfigEditor-')
           );
@@ -149,6 +163,10 @@ export default defineConfig(({ mode, command }) => {
               : 'assets/[name]-[hash].js';
           },
           manualChunks(id, meta) {
+            // Vite's preload helper and the CommonJS interop helper are used by every
+            // chunk. Left unassigned, Rollup merges them into vendor-babylon, so the
+            // entry (and phone routes) would import the 3D engine before first paint.
+            if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers')) return 'vendor-react';
             if (isBabylon(id)) {
               babylonAtStart ??= staticBabylonModules(meta);
               if (babylonAtStart.has(id)) return 'vendor-babylon';

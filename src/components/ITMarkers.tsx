@@ -55,7 +55,8 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
     catch(e){setError(e instanceof Error?e.message:'Befehl fehlgeschlagen.');}
     finally{pending.current=false;setBusy(false);}
   };
-  const options=Object.values(states).map(s=>({entity_id:s.entity_id,friendly_name:String(s.attributes.friendly_name??s.entity_id)}));
+  // Only the assignment form needs the full list; states is mutated in place, so no memo.
+  const options=draft?Object.values(states).map(s=>({entity_id:s.entity_id,friendly_name:String(s.attributes.friendly_name??s.entity_id)})):[];
   const change=(index:number,fn:(d:ITDevice)=>void)=>setDraft(value=>{const next=structuredClone(value!);fn(next.devices[index]);return next;});
   return <>{objects.map(o=>{
     const statuses=o.it!.devices.map(d=>itStatus(d,states,connected));

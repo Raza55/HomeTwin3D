@@ -55,9 +55,62 @@ export async function fetchShoppingItems(conn: HALike, entity: string): Promise<
   if (!Array.isArray(items) || items.some(i => !i || typeof i.uid !== 'string' || typeof i.summary !== 'string' || !['needs_action', 'completed'].includes(i.status))) throw new Error('Invalid list response');
   return items;
 }
+/** Holds the todo lists between polls; null means they have to be fetched again. */
+export interface ShoppingListCache { lists: ShoppingList[] | null }
+export interface ShoppingPoll { lists: ShoppingList[]; items: ShoppingItem[] | null }
+/**
+ * One load of the selected list. The available lists come from a full get_states, so they are
+ * fetched only when the cache is empty: first load, reconnect, manual refresh or after a failed
+ * load. items is null for the local list and when the selected HA list is unavailable.
+ */
+export async function pollShopping(conn: HALike, list: string, cache: ShoppingListCache): Promise<ShoppingPoll> {
+  try {
+    const usable = (all: ShoppingList[]) => all.some(l => l.id === list && l.available);
+    let lists = cache.lists ?? await fetchShoppingLists(conn);
+    // A cached catalogue may be older than the selection (list unavailable then, or new since): check it once more.
+    if (cache.lists && list !== LOCAL_LIST && !usable(lists)) lists = await fetchShoppingLists(conn);
+    cache.lists = lists;
+    if (list === LOCAL_LIST) return { lists, items: null };
+    if (!usable(lists)) { cache.lists = null; return { lists, items: null }; }
+    return { lists, items: await fetchShoppingItems(conn, list) };
+  } catch (err) { cache.lists = null; throw err; }
+}
+
+export const withStatus = (items: ShoppingItem[], uid: string, status: ShoppingItem['status']): ShoppingItem[] =>
+  items.map(i => i.uid === uid ? { ...i, status } : i);
+
+/**
+ * Optimistic check-offs for HA lists. The row changes at once, the service call runs in the
+ * background and a failure restores the old status. Polls take a stamp before they start and
+ * may replace the items only if no change was started or finished in between.
+ */
+export class ShoppingChanges {
+  readonly pending = new Set<string>();
+  private version = 0;
+  stamp(): number { return this.version; }
+  accepts(stamp: number): boolean { return stamp === this.version && this.pending.size === 0; }
+  /** Resolves false when the item is already being changed; rejects after a rollback. */
+  async toggle(item: ShoppingItem, send: (status: ShoppingItem['status']) => Promise<void>, apply: (update: (items: ShoppingItem[]) => ShoppingItem[]) => void): Promise<boolean> {
+    if (this.pending.has(item.uid)) return false;
+    const status = item.status === 'completed' ? 'needs_action' : 'completed';
+    this.pending.add(item.uid); this.version++;
+    apply(items => withStatus(items, item.uid, status));
+    try { await send(status); return true; }
+    catch (err) { apply(items => withStatus(items, item.uid, item.status)); throw err; }
+    finally { this.pending.delete(item.uid); this.version++; }
+  }
+}
+
 export async function addShoppingItem(conn: HALike, entity: string, name: string, items: ShoppingItem[], canUpdate: boolean): Promise<void> {
   if (items.some(i => i.status === 'needs_action' && itemKey(i.summary) === itemKey(name))) return;
   const done = items.find(i => i.status === 'completed' && itemKey(i.summary) === itemKey(name));
   if (done && canUpdate) await conn.callService('todo', 'update_item', entity, { item: done.uid, status: 'needs_action' });
   else await conn.callService('todo', 'add_item', entity, { item: name });
+}
+/** Removes items by UID; needs the delete feature (bit 2) of the todo entity. */
+export async function removeShoppingItems(conn: HALike, entity: string, uids: string[]): Promise<void> {
+  if (uids.length) await conn.callService('todo', 'remove_item', entity, { item: uids });
+}
+export async function removeCompletedShoppingItems(conn: HALike, entity: string): Promise<void> {
+  await conn.callService('todo', 'remove_completed_items', entity);
 }

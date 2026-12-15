@@ -18,7 +18,8 @@ const PERSONS_LINE = /^Für: (.+?)\s*$/m;
 const GRADE_LINE = /^Note: (\d{1,2}) Punkte?\s*$/m;
 const TIMETABLE_LINE = /^Art: Stundenplan\s*$/m;
 const SYMBOL_LINE = /^Symbol: ([a-z]+)\s*$/m;
-const META_LINES = /^(?:Für: .+|Note: \d{1,2} Punkte?|Ref: \S+|Art: .+|Symbol: [a-z]+)\s*$/gm;
+// Only the meta lines the API writes itself; other "Art: ..." lines stay in the notes
+const META_LINES = /^(?:Für: .+|Note: \d{1,2} Punkte?|Ref: \S+|Art: Stundenplan|Symbol: [a-z]+)\s*$/gm;
 
 /* ── Home Assistant WebSocket ── */
 
@@ -101,6 +102,16 @@ function parseLocal(v) { return isDate(v) ? new Date(`${v}T00:00:00`) : new Date
 function addDaysYmd(v, days) { const d = parseLocal(v); d.setDate(d.getDate() + days); return ymd(d); }
 /** Local wall time without zone: HA reads it in its own time zone. */
 function localDateTime(d) { return `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+/** Calendar day exists (Date would roll 2026-02-31 over to March). Works for dates and date times. */
+function validDay(v) { const day = String(v).slice(0, 10); return isDate(day) && ymd(parseLocal(day)) === day; }
+/** Booleans from JSON or from URL parameters (GET /add sends every value as a string). */
+function bool(v, name) {
+  if (v === undefined || v === null) return undefined;
+  if (v === true || v === 'true' || v === '1' || v === 1) return true;
+  if (v === false || v === 'false' || v === '0' || v === 0 || v === '') return false;
+  throw new Error(`${name}: true or false`);
+}
+const MAX_SUMMARY = 200;
 
 export function splitDescription(description) {
   const text = description ?? '';
@@ -136,36 +147,39 @@ export function normalizeInput(raw, defaultCalendar) {
   if (!calendar || !/^calendar\.[a-z0-9_]+$/.test(calendar)) throw new Error('calendar missing or invalid (e.g. "calendar.family")');
   const ref = raw.ref === undefined ? undefined : String(raw.ref);
   if (ref !== undefined && !/^[A-Za-z0-9._:-]{1,120}$/.test(ref)) throw new Error('ref: 1-120 characters A-Z a-z 0-9 . _ : -');
-  if (raw.delete) {
+  if (bool(raw.delete, 'delete')) {
     if (!ref && !raw.uid) throw new Error('delete needs ref or uid');
     return { calendar, ref, uid: raw.uid, delete: true, start: raw.start };
   }
-  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+  // Cut by code points: a halved emoji (lone surrogate) cannot be written as UTF-8
+  const summary = typeof raw.summary === 'string' ? Array.from(raw.summary.trim()).slice(0, MAX_SUMMARY).join('').trim() : '';
   if (!summary) throw new Error('summary missing');
   const start = raw.start;
   if (!isDate(start) && !isDateTime(start)) throw new Error('start must be YYYY-MM-DD (all day) or YYYY-MM-DDTHH:MM');
-  const allDay = raw.allDay ?? isDate(start);
+  if (!validDay(start)) throw new Error('start: no such day');
+  const allDay = bool(raw.allDay, 'allDay') ?? isDate(start);
   let dtstart, dtend;
   if (allDay) {
     dtstart = start.slice(0, 10);
     // "end" of an all-day event is its last day (inclusive); HA wants the day after
     const last = raw.end ? String(raw.end).slice(0, 10) : addDaysYmd(dtstart, Math.max(1, Number(raw.days) || 1) - 1);
-    if (!isDate(last) || last < dtstart) throw new Error('end must be a date on or after start');
+    if (!validDay(last) || last < dtstart) throw new Error('end must be a date on or after start');
     dtend = addDaysYmd(last, 1);
   } else {
     if (!isDateTime(start)) throw new Error('start needs a time for timed events');
     const startDate = parseLocal(start);
     let endDate;
     if (raw.end !== undefined) {
-      if (!isDateTime(raw.end)) throw new Error('end must be YYYY-MM-DDTHH:MM');
+      if (!isDateTime(raw.end) || !validDay(raw.end)) throw new Error('end must be YYYY-MM-DDTHH:MM');
       endDate = parseLocal(raw.end);
     } else {
       endDate = new Date(startDate.getTime() + (Number(raw.durationMinutes) > 0 ? Number(raw.durationMinutes) : 60) * 60000);
     }
-    if (!(endDate > startDate)) throw new Error('end must be after start');
-    const zoned = /(Z|[+-]\d{2}:?\d{2})$/.test(start);
-    dtstart = zoned ? start : localDateTime(startDate);
-    dtend = zoned && raw.end ? raw.end : localDateTime(endDate);
+    if (Number.isNaN(startDate.getTime()) || !(endDate > startDate)) throw new Error('end must be after start');
+    // Always local wall time (the add-on runs in HA's time zone): both ends use the same form,
+    // and a zoned input such as "...T15:00+01:00" matches HA's stored event when sent again
+    dtstart = localDateTime(startDate);
+    dtend = localDateTime(endDate);
   }
   const grade = raw.grade === undefined || raw.grade === null ? raw.grade : Number(raw.grade);
   if (grade !== undefined && grade !== null && !(Number.isInteger(grade) && grade >= 0 && grade <= 15)) throw new Error('grade: points 0-15');
@@ -176,7 +190,7 @@ export function normalizeInput(raw, defaultCalendar) {
   }
   return {
     calendar, ref, uid: raw.uid, summary, dtstart, dtend, allDay, persons,
-    timetable: raw.timetable === undefined ? undefined : !!raw.timetable,
+    timetable: raw.timetable === undefined ? undefined : bool(raw.timetable, 'timetable') ?? false,
     symbol: raw.symbol === undefined ? undefined : (/^[a-z]{1,20}$/.test(String(raw.symbol)) ? String(raw.symbol) : (() => { throw new Error('symbol: lowercase key, e.g. "doctor"'); })()),
     description: raw.description === undefined ? undefined : String(raw.description),
     location: raw.location === undefined ? undefined : String(raw.location),

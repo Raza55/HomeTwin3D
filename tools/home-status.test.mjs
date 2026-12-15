@@ -63,3 +63,21 @@ test('battery percentage validates values and includes the existing 20 percent t
   for (const value of ['', 'unknown', 'unavailable', '-1', '21']) assert.equal(summary(state('sensor.example', value, { device_class: 'battery', unit_of_measurement: '%' })), 'unknown');
   assert.equal(summary(state('sensor.example', '3', { device_class: 'battery', unit_of_measurement: 'V' })), 'unknown');
 });
+
+test('Companion app phone and tablet batteries never turn the home indicator red', () => {
+  const phone = state('sensor.first', '10', { device_class: 'battery', unit_of_measurement: '%' });
+  const device = state('sensor.battery', '10', { device_class: 'battery', unit_of_measurement: '%' });
+  setHomeStatusRegistry([
+    { entity_id: phone.entity_id, platform: 'mobile_app', original_name: 'Battery level' },
+    { entity_id: device.entity_id, platform: 'zha', original_name: 'Battery' },
+  ]);
+  try {
+    assert.equal(summary(state('person.example', 'home'), phone), 'home');
+    assert.equal(affectsHomeStatus(phone), false);
+    assert.deepEqual(homeWarnings({ [phone.entity_id]: phone }), []);
+    assert.equal(summary(state('person.example', 'home'), phone, device), 'warning');
+    assert.deepEqual(homeWarnings({ [phone.entity_id]: phone, [device.entity_id]: device }).map(w => w.entityId), [device.entity_id]);
+  } finally { setHomeStatusRegistry([]); }
+  // Without registry data the phone battery counts like any other battery.
+  assert.equal(summary(phone), 'warning');
+});

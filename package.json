@@ -40,7 +40,10 @@
     "test:kalo": "node --test tools/kalo-api.test.mjs",
     "test:calendar": "node --test tools/calendar.test.mjs tools/calendar-presentation.test.mjs tools/calendar-recurrence.test.mjs",
     "test:shopping": "node --test tools/shopping.test.mjs",
-    "test:mobile": "node --test tools/start-page.test.mjs"
+    "test:mobile": "node --test tools/start-page.test.mjs",
+    "test:build-watch": "node --test tools/build-watch.test.mjs",
+    "test:units": "node --test tools/appliance-controls.test.mjs tools/calendar-api.test.mjs tools/committed-slider.test.mjs tools/cover-controls.test.mjs tools/cover-sleep-control.test.mjs tools/home-status.test.mjs tools/ui-scale.test.mjs",
+    "check:chunks": "node tools/check-entry-chunks.mjs"
   },
   "dependencies": {
     "@babylonjs/core": "^9.28.0",

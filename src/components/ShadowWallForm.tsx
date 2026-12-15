@@ -4,6 +4,7 @@ import { generateUUID } from '../utils/uuid';
 import { fineSliderRange } from '../utils/editorControls';
 import { FormPanel, AccordionSection } from './FormPanel';
 import { useTranslation } from '../contexts/LanguageContext';
+import { NumberDraftInput } from './EditorSliderControls';
 
 export interface WallPreviewInfo {
   size: { width: number; height: number; depth: number };
@@ -163,13 +164,12 @@ const ShadowWallForm = forwardRef<ShadowWallFormHandle, Props>(function ShadowWa
                 value={value}
                 onChange={(e) => set(parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={key === 'height' ? 0.005 : 0.01}
                 min={0.01}
                 value={value}
-                onChange={(e) => set(parseFloat(e.target.value) || 0.01)}
+                onValueChange={(v) => set(v)}
               />
             </div>
           );
@@ -195,12 +195,11 @@ const ShadowWallForm = forwardRef<ShadowWallFormHandle, Props>(function ShadowWa
                 value={rotation[axis]}
                 onChange={(e) => setRotation({ ...rotation, [axis]: parseFloat(e.target.value) })}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.5}
                 value={rotation[axis]}
-                onChange={(e) => setRotation({ ...rotation, [axis]: parseFloat(e.target.value) || 0 })}
+                onValueChange={(v) => setRotation({ ...rotation, [axis]: v })}
               />
             </div>
           );
@@ -231,12 +230,11 @@ const ShadowWallForm = forwardRef<ShadowWallFormHandle, Props>(function ShadowWa
                 value={position[babylonAxis]}
                 onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 value={position[babylonAxis]}
-                onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value) || 0)}
+                onValueChange={(v) => handlePosChange(babylonAxis, v)}
               />
             </div>
           );

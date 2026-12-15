@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createApi, normalizeInput, splitDescription } from '../3dash-addon/calendar-api.mjs';
+import { createApi, joinDescription, normalizeInput, splitDescription } from '../3dash-addon/calendar-api.mjs';
 
 /** In-memory Home Assistant with one Local Calendar. */
 function fakeHA() {
@@ -84,6 +84,75 @@ test('URL form and validation errors per event', async () => {
   assert.deepEqual(mixed.body.results.map(x => x.status), ['created', 'error', 'error']);
   assert.throws(() => normalizeInput({ summary: 'a', start: '2026-11-04T10:00', end: '2026-11-04T09:00' }, 'calendar.family'), /after start/);
   assert.throws(() => normalizeInput({ summary: 'a', start: '2026-11-04', grade: 16 }, 'calendar.family'), /0-15/);
+});
+
+/** Local wall time of an instant, in the time zone of the test process (as the add-on does). */
+function wall(value) {
+  const d = new Date(value);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+test('zoned start times give consistent local start and end', () => {
+  const offset = normalizeInput({ summary: 'Zahnarzt', start: '2026-11-03T15:00+01:00', durationMinutes: 30 }, 'calendar.family');
+  assert.equal(offset.dtstart, wall('2026-11-03T15:00+01:00'));
+  assert.equal(offset.dtend, wall('2026-11-03T15:30+01:00'));
+  const utc = normalizeInput({ summary: 'Zahnarzt', start: '2026-11-03T14:00Z', end: '2026-11-03T15:00Z' }, 'calendar.family');
+  assert.equal(utc.dtstart, wall('2026-11-03T14:00Z'));
+  assert.equal(utc.dtend, wall('2026-11-03T15:00Z'));
+  for (const v of [offset.dtstart, offset.dtend, utc.dtstart, utc.dtend]) assert.doesNotMatch(v, /Z|[+-]\d{2}:\d{2}$/);
+});
+
+test('string booleans from the URL form are read as booleans', async () => {
+  const timed = normalizeInput({ summary: 'Termin', start: '2026-11-03T15:00', allDay: 'false' }, 'calendar.family');
+  assert.equal(timed.allDay, false);
+  assert.equal(timed.dtstart, '2026-11-03T15:00:00');
+  assert.equal(normalizeInput({ summary: 'Termin', start: '2026-11-03', allDay: 'true' }, 'calendar.family').dtend, '2026-11-04');
+  assert.equal(normalizeInput({ summary: 'Termin', start: '2026-11-03', timetable: '0' }, 'calendar.family').timetable, false);
+  assert.equal(normalizeInput({ summary: 'Termin', start: '2026-11-03', timetable: '1' }, 'calendar.family').timetable, true);
+  assert.equal(normalizeInput({ summary: 'Termin', start: '2026-11-03', timetable: true }, 'calendar.family').timetable, true);
+  assert.throws(() => normalizeInput({ summary: 'Termin', start: '2026-11-03', allDay: 'maybe' }, 'calendar.family'), /allDay: true or false/);
+
+  const ha = fakeHA();
+  const handle = createApi({ ha, apiToken: 'secret-token' });
+  const add = (query) => call(handle, 'GET', '/api/calendar/add', { headers: {}, query: { token: 'secret-token', ...query } });
+  assert.equal((await add({ ref: 'dentist', summary: 'Zahnarzt', start: '2026-11-03T15:00' })).status, 200);
+  const kept = await add({ ref: 'dentist', summary: 'Zahnarzt', start: '2026-11-03T15:00', delete: '0' });
+  assert.equal(kept.body.results[0].status, 'unchanged', 'delete=0 does not delete');
+  assert.equal(ha.events.length, 1);
+  assert.equal((await add({ ref: 'dentist', delete: '1' })).body.results[0].status, 'deleted');
+  assert.equal(ha.events.length, 0);
+});
+
+test('impossible days are rejected and long titles are capped', () => {
+  assert.throws(() => normalizeInput({ summary: 'a', start: '2026-02-31' }, 'calendar.family'), /no such day/);
+  assert.throws(() => normalizeInput({ summary: 'a', start: '2026-02-31T10:00' }, 'calendar.family'), /no such day/);
+  assert.throws(() => normalizeInput({ summary: 'a', start: '2026-02-27', end: '2026-02-30' }, 'calendar.family'), /on or after start/);
+  assert.throws(() => normalizeInput({ summary: 'a', start: '2026-02-27T10:00', end: '2026-02-30T11:00' }, 'calendar.family'), /end must be/);
+  assert.equal(normalizeInput({ summary: 'a', start: '2028-02-29' }, 'calendar.family').dtend, '2028-03-01');
+  assert.equal(normalizeInput({ summary: 'x'.repeat(500), start: '2026-11-03' }, 'calendar.family').summary.length, 200);
+  // The cut never halves an emoji
+  const emoji = normalizeInput({ summary: `${'x'.repeat(199)}\u{1F393}\u{1F393}`, start: '2026-11-03' }, 'calendar.family').summary;
+  assert.equal(emoji, `${'x'.repeat(199)}\u{1F393}`);
+  assert.equal(emoji.isWellFormed?.() ?? true, true);
+});
+
+test('sending a zoned event again reports unchanged', async () => {
+  const ha = fakeHA();
+  const handle = createApi({ ha, apiToken: 'secret-token' });
+  const event = { ref: 'zoned', summary: 'Elternabend', start: '2026-11-05T19:00+01:00', end: '2026-11-05T20:30+01:00' };
+  assert.equal((await call(handle, 'POST', '/api/calendar/events', { body: event })).body.results[0].status, 'created');
+  // HA answers with seconds and its own offset
+  ha.events[0].start = `${ha.events[0].start}+01:00`;
+  ha.events[0].end = `${ha.events[0].end}+01:00`;
+  assert.equal((await call(handle, 'POST', '/api/calendar/events', { body: event })).body.results[0].status, 'unchanged');
+});
+
+test('description lines other than the timetable marker stay in the notes', () => {
+  const meta = splitDescription('Vorsorge\nArt: Vorsorge\nArt: Stundenplan\nRef: r1');
+  assert.equal(meta.notes, 'Vorsorge\nArt: Vorsorge');
+  assert.equal(meta.timetable, true);
+  assert.equal(joinDescription(meta), 'Vorsorge\nArt: Vorsorge\nArt: Stundenplan\nRef: r1');
 });
 
 test('WebSocket client: auth, request, subscription snapshot with unsubscribe', async () => {

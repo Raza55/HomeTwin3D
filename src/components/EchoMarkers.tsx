@@ -8,7 +8,7 @@ import { floorplanId } from '../babylon/FloorplanBindings';
 import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { echoState, type EchoService } from '../services/echoState';
-import { getActiveHAConnection } from '../services/haWebSocket';
+import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
 import './EchoMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -47,7 +47,7 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
         const value = echoState(latest.current.states[o.entityId], latest.current.connected), ha = getActiveHAConnection();
         const service = value.active ? 'media_pause' : 'media_play';
         if (!value.available || !value.supports(service) || !ha?.isConnected) return false;
-        void ha.callService('media_player', service, o.entityId);
+        void sendActiveCommand('media_player', service, o.entityId);
         return true;
       } : undefined,
       stack: { group: 'echo', width: 28, height: 28 },

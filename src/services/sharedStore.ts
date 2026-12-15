@@ -107,21 +107,52 @@ function transfer<T>(run: () => Promise<T>): Promise<T> {
 const changed = () => localStorage.getItem(KEYS.change);
 const conflict = (revision: number) => Object.assign(new Error('Shared installation changed during transfer'), { revision });
 
-async function download(path: string): Promise<Blob> {
+/** Download progress as a fraction from 0 to 1, or null while the size is unknown. */
+export type DownloadProgress = (fraction: number | null) => void;
+
+async function download(path: string, onProgress?: DownloadProgress, expectedSize?: number): Promise<Blob> {
   // A large apartment GLB can need longer than the small state.json request.
   const response = await fetch(`${storeBase()}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`${path} ${response.status}`);
-  return response.blob();
+  if (!onProgress || !response.body) return response.blob();
+  const total = expectedSize || Number(response.headers.get('content-length')) || 0;
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let loaded = 0;
+  onProgress(total ? 0 : null);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    loaded += value.byteLength;
+    onProgress(total ? Math.min(1, loaded / total) : null);
+  }
+  return new Blob(parts as BlobPart[], { type: response.headers.get('content-type') ?? '' });
 }
 
+export interface SharedSyncOptions {
+  /** false: leave the 3D model as it is (phone pages); it stays marked stale for ensureSharedModel. */
+  model?: boolean;
+  onProgress?: DownloadProgress;
+}
+
+/** Phone pages (shopping list, mobile start page) never render the 3D model. */
+export function isPhoneRoute(hash = typeof location === 'undefined' ? '' : location.hash): boolean {
+  return /^#\/(mobile|shopping)(?:[/?]|$)/.test(hash);
+}
+
+const modelStale = async (state: SharedState) =>
+  !!state.model && (state.model.revision !== read(KEYS.model, 0) || !(await getModel()));
+
 /** Store a received version locally. The onboarding flag stays this browser's own. */
-async function apply(state: SharedState): Promise<void> {
+async function apply(state: SharedState, options: SharedSyncOptions = {}): Promise<void> {
+  const withModel = options.model !== false;
   const stamp = changed();
   const known = read<Record<string, number>>(KEYS.objects, {});
   const next: Record<string, number> = {};
   const changes: AssetChanges = { objects: new Map(), deleted: [] };
-  if (state.model && (state.model.revision !== read(KEYS.model, 0) || !(await getModel()))) {
-    changes.model = await download('model.glb');
+  if (withModel && state.model && await modelStale(state)) {
+    changes.model = await download('model.glb', options.onProgress, state.model.size);
     if (changes.model.size !== state.model.size) throw new Error('Incomplete shared model');
   }
   for (const object of state.objects) {
@@ -146,7 +177,9 @@ async function apply(state: SharedState): Promise<void> {
   await replaceAssets(changes);
   try {
     if (changed() !== stamp) throw conflict(state.revision);
-    if (state.model) write(KEYS.model, state.model.revision);
+    // Without the model download the stored model revision stays old, so the
+    // board and editor still fetch it (ensureSharedModel).
+    if (state.model && withModel) write(KEYS.model, state.model.revision);
     if (state.installation) storeInstallation(state.installation);
     write(KEYS.objects, next);
     const local = getConfig();
@@ -171,25 +204,75 @@ async function apply(state: SharedState): Promise<void> {
  * Take a newer published version, unless this browser has unpublished changes
  * of its own (those are published first, see publishShared).
  */
-export function syncFromShared(timeoutMs = 4000): Promise<SharedStatus> {
-  return transfer(() => syncFromSharedNow(timeoutMs));
+export function syncFromShared(timeoutMs = 4000, options: SharedSyncOptions = {}): Promise<SharedStatus> {
+  return transfer(() => syncFromSharedNow(timeoutMs, options));
 }
 
-async function syncFromSharedNow(timeoutMs: number): Promise<SharedStatus> {
+const failure = (error: unknown): SharedStatus => {
+  if (typeof (error as { revision?: number }).revision === 'number') return { kind: 'conflict', revision: (error as { revision: number }).revision };
+  return { kind: 'error', message: String((error as Error)?.message ?? error) };
+};
+
+/** Set when the store did not answer, so the board does not wait for it a second time right after start. */
+let unavailableUntil = 0;
+
+async function syncFromSharedNow(timeoutMs: number, options: SharedSyncOptions = {}): Promise<SharedStatus> {
   if (!isSharedEnabled()) return { kind: 'disabled' };
   const state = await fetchSharedState(timeoutMs);
+  unavailableUntil = state === 'unavailable' ? Date.now() + 60_000 : 0;
   if (state === 'unavailable') return { kind: 'unavailable' };
   if (state === null) return { kind: 'empty' };
   if (state.revision === getSharedRevision()) return { kind: 'current', revision: state.revision };
   if (hasPendingSharedChanges() && getSharedPin()) return { kind: 'conflict', revision: state.revision };
   try {
-    await apply(state);
+    await apply(state, options);
     localStorage.removeItem(KEYS.pending);
     return { kind: 'updated', revision: state.revision };
   } catch (error) {
-    if (typeof (error as { revision?: number }).revision === 'number') return { kind: 'conflict', revision: (error as { revision: number }).revision };
-    return { kind: 'error', message: String((error as Error)?.message ?? error) };
+    return failure(error);
   }
+}
+
+const INSTALLATION_KEY = 'hometwin:installation';
+
+/**
+ * The board and the editor call this before they read the local model. Phone
+ * pages sync without the model, so a changed model is fetched here, with
+ * progress. A newer shared version is taken completely (config and model
+ * together); this browser's unpublished model change is never replaced.
+ */
+export function ensureSharedModel(onProgress?: DownloadProgress): Promise<SharedStatus> {
+  return transfer(async (): Promise<SharedStatus> => {
+    if (!isSharedEnabled()) return { kind: 'disabled' };
+    if (Date.now() < unavailableUntil) return { kind: 'unavailable' };
+    const state = await fetchSharedState();
+    if (state === 'unavailable') { unavailableUntil = Date.now() + 60_000; return { kind: 'unavailable' }; }
+    if (state === null) return { kind: 'empty' };
+    if (state.revision !== getSharedRevision()) {
+      const installationBefore = localStorage.getItem(INSTALLATION_KEY);
+      const status = await syncFromSharedNow(4000, { model: true, onProgress });
+      // Modules read the installation values when they load (storeInstallation):
+      // reload like watchSharedUpdates would have done for this version.
+      if (status.kind === 'updated' && localStorage.getItem(INSTALLATION_KEY) !== installationBefore && typeof window !== 'undefined') window.location.reload();
+      return status;
+    }
+    const current: SharedStatus = { kind: 'current', revision: state.revision };
+    if (!state.model || (getSharedPin() && read<Pending>(KEYS.pending, {}).model)) return current;
+    if (!(await modelStale(state))) return current;
+    const stamp = changed();
+    try {
+      const model = await download('model.glb', onProgress, state.model.size);
+      if (model.size !== state.model.size) throw new Error('Incomplete shared model');
+      const latest = await fetchSharedState();
+      if (!latest || latest === 'unavailable') throw new Error('Shared installation unavailable');
+      if (latest.revision !== state.revision || latest.updatedAt !== state.updatedAt || changed() !== stamp) throw conflict(latest.revision);
+      await replaceAssets({ model, objects: new Map(), deleted: [] });
+      write(KEYS.model, state.model.revision);
+      return { kind: 'updated', revision: state.revision };
+    } catch (error) {
+      return failure(error);
+    }
+  });
 }
 
 let publishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -246,9 +329,10 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
   try {
     const config = getConfig();
     let model = current?.model ?? null;
+    let uploadedModel = false;
     if (pending.model) {
       const blob = await getModel();
-      if (blob) { await put('model.glb', blob, 'model/gltf-binary'); model = { revision, size: blob.size }; }
+      if (blob) { await put('model.glb', blob, 'model/gltf-binary'); model = { revision, size: blob.size }; uploadedModel = true; }
     }
     const previous = new Map((current?.objects ?? []).map(o => [o.id, o]));
     const objects: SharedState['objects'] = [];
@@ -271,7 +355,9 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
       if (!objects.some(o => o.id === id)) await fetch(`${storeBase()}${objectPath(id, object.format)}`, withPin({ method: 'DELETE' })).catch(() => undefined);
     }
     write(KEYS.revision, revision);
-    if (model) write(KEYS.model, model.revision);
+    // Only a model uploaded right now is known to be the local one: a phone page
+    // may have skipped the shared model (apply with model: false), so it stays stale.
+    if (model && uploadedModel) write(KEYS.model, model.revision);
     write(KEYS.objects, Object.fromEntries(objects.map(o => [o.id, o.revision])));
     if (changed() === stamp) localStorage.removeItem(KEYS.pending);
     return { kind: 'published', revision };
@@ -303,7 +389,8 @@ export function watchSharedUpdates(intervalMs = 60_000, quietMs = 20_000): () =>
     const tryReload = async () => {
       if (stopped) return;
       if (Date.now() - lastInput < quietMs || document.hidden) { retryTimer = setTimeout(tryReload, 5000); return; }
-      const status = await syncFromShared();
+      // The board keeps showing while the new model downloads; phone pages skip it.
+      const status = await syncFromShared(4000, { model: !isPhoneRoute() });
       if (!stopped && status.kind === 'updated') window.location.reload();
       waiting = false;
     };
@@ -333,10 +420,11 @@ export async function loadLatestShared(): Promise<SharedStatus> {
 /**
  * App start: take the newest version before the first render, then publish
  * anything this browser still owes (pending edits, or the first version when the
- * shared store is still empty and this browser is fully set up).
+ * shared store is still empty and this browser is fully set up). Phone pages
+ * pass `model: false`: they render without waiting for the 3D model.
  */
-export async function startSharedInstallation(): Promise<SharedStatus> {
-  const status = await syncFromShared();
+export async function startSharedInstallation(options: SharedSyncOptions = {}): Promise<SharedStatus> {
+  const status = await syncFromShared(4000, options);
   const setUp = getConfig().onboarding?.completed ?? false;
   if (getSharedPin() && setUp && ((status.kind === 'empty') || (status.kind === 'current' && hasPendingSharedChanges()))) {
     void publishShared().then(notify);

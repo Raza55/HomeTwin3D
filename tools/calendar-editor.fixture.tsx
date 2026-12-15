@@ -10,7 +10,9 @@ const host = document.createElement('div'); document.body.append(host);
 const root = createRoot(host);
 let saved: EventDraft | undefined;
 let generation = 0;
+let closed = 0;
 export const result = () => saved;
+export const closedCount = () => closed;
 const time = (hour: number, minute = 0, day = 2) => new Date(2026, 10, day, hour, minute);
 const lesson = (hour: number, subject = 'Math', person = 'Student', day = 2) => ({
   calendar: 'calendar.test', summary: subject, description: `Art: Stundenplan\nFür: ${person}`,
@@ -26,5 +28,5 @@ export function mount(mode = 'new', readOnly = false) {
   flushSync(() => root.render(<LanguageProvider><EventEditor key={++generation} request={{ date: time(0), event, readOnly }} backend={backend}
     calendars={[{ entityId: 'calendar.test', name: 'Test', canCreate: true, canUpdate: true, canDelete: true }]}
     profiles={new Map()} lessons={[lesson(8), lesson(10), lesson(9, 'English'), lesson(11, 'Math', 'Other'), lesson(12, 'Math', 'Student', 3)]}
-    persons={['Student', 'Other']} defaultPersons={[]} calendarColor={() => 'orange'} personColor={() => 'orange'} onClose={() => {}} onSaved={() => {}} /></LanguageProvider>));
+    persons={['Student', 'Other']} defaultPersons={[]} calendarColor={() => 'orange'} personColor={() => 'orange'} onClose={() => { closed++; }} onSaved={() => {}} /></LanguageProvider>));
 }

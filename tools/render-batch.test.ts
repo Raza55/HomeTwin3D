@@ -124,6 +124,15 @@ test('scene change monitor reports only visible changes', () => {
     box.position.x = 1; box.computeWorldMatrix(true); assert.equal(monitor.check(), true, 'mesh moved');
     box.isVisible = false; assert.equal(monitor.check(), true, 'visibility');
     assert.equal(monitor.check(), false);
+    scene.fogEnd += 1; assert.equal(monitor.check(), true, 'fog range'); assert.equal(monitor.lastReason, 'background');
+    scene.clearColor.r = .5; assert.equal(monitor.check(), true, 'clear color');
+    assert.equal(monitor.check(), false);
+    const child = new PointLight('clustered', new Vector3(1, 2, 0), scene); scene.removeLight(child);
+    (light as any).lights = [child];
+    assert.equal(monitor.check(), true, 'clustered child added'); assert.equal(monitor.check(), false);
+    child.diffuse.g = .2; assert.equal(monitor.check(), true, 'clustered child color');
+    child.position.z = 3; assert.equal(monitor.check(), true, 'clustered child moved');
+    assert.equal(monitor.check(), false);
   } finally { scene.dispose(); engine.dispose(); }
 });
 

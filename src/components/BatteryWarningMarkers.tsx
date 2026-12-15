@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
@@ -15,7 +15,6 @@ export default function BatteryWarningMarkers({ scene, config, states, connected
   scene: Scene; config: AppConfig; states: Record<string, HAState>; connected: boolean;
   registryOverride?: BatteryRegistryEntry[];
 }) {
-  useEntityStatesVersion(); // re-render on state changes (see entityStateSignal)
   const [registry, setRegistry] = useState<BatteryRegistryEntry[]>([]);
   const refs = useRef<Record<string, HTMLSpanElement | null>>({});
   useEffect(() => {
@@ -26,13 +25,38 @@ export default function BatteryWarningMarkers({ scene, config, states, connected
     }).catch(() => { if (!cancelled) setRegistry([]); });
     return () => { cancelled = true; };
   }, [connected, registryOverride, config]);
+  const activeRegistry = registryOverride ?? registry;
+  // Registry rows per device, built once per registry instead of scanned per candidate and update.
+  const index = useMemo(() => {
+    const byEntity = new Map<string, string>();
+    const byDevice = new Map<string, BatteryRegistryEntry[]>();
+    for (const entry of activeRegistry) {
+      if (entry.disabled_by || !entry.device_id) continue;
+      byEntity.set(entry.entity_id, entry.device_id);
+      const rows = byDevice.get(entry.device_id);
+      if (rows) rows.push(entry); else byDevice.set(entry.device_id, [entry]);
+    }
+    return { byEntity, byDevice };
+  }, [activeRegistry]);
   const objects = config.model?.floorplan?.objects ?? [];
-  const candidates = objects.filter(o => o.entityId && /^(sensor|binary_sensor|lock)\./.test(o.entityId)).map(o => ({
-    id: o.id, entityId: o.entityId, label: o.label, anchorId: o.doorLock?.doorId ?? o.id, water: '',
-  }));
-  for (const sensor of WATER_LEAK_SENSORS) candidates.push({ id: sensor.entityId, entityId: sensor.entityId, label: `Wassersensor ${sensor.location}`, anchorId: '', water: sensor.anchor });
+  const candidates = useMemo(() => {
+    const list = (config.model?.floorplan?.objects ?? []).filter(o => o.entityId && /^(sensor|binary_sensor|lock)\./.test(o.entityId)).map(o => ({
+      id: o.id, entityId: o.entityId, label: o.label, anchorId: o.doorLock?.doorId ?? o.id, water: '',
+    }));
+    for (const sensor of WATER_LEAK_SENSORS) list.push({ id: sensor.entityId, entityId: sensor.entityId, label: `Wassersensor ${sensor.location}`, anchorId: '', water: sensor.anchor });
+    return list;
+  }, [config]);
+  const deviceRows = (entityId: string) => {
+    const deviceId = index.byEntity.get(entityId);
+    return deviceId ? index.byDevice.get(deviceId) ?? [] : [];
+  };
+  // Re-render only for the entities of the candidates' devices (battery sensors among them).
+  const watchIds = useMemo(() => [...new Set(candidates.flatMap(c => deviceRows(c.entityId).map(e => e.entity_id)))].sort(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [candidates, index]);
+  useEntityStatesVersion(watchIds);
   const warnings = candidates.flatMap(candidate => {
-    const messages = batteryWarnings(candidate.entityId, registryOverride ?? registry, states, connected);
+    const messages = batteryWarnings(candidate.entityId, deviceRows(candidate.entityId), states, connected);
     return messages.length ? [{ ...candidate, text: `${candidate.label}: ${[...new Set(messages)].join(' · ')}` }] : [];
   });
   const key = warnings.map(w => w.id).join('|');

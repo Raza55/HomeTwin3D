@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from '../contexts/LanguageContext';
 import './EntityPicker.css';
 
 export interface HAEntityOption {
@@ -15,11 +16,19 @@ interface Props {
   placeholder?: string;
   entities: HAEntityOption[];
   className?: string;
+  /**
+   * Home Assistant domains that fit this field. Matching entities are listed first.
+   * Setting it also turns on the guidance: a hint row when no entities are loaded
+   * and a note when the typed id is not among the loaded entities.
+   */
+  domains?: string[];
 }
 
 const MAX_RESULTS = 50;
 
-export default function EntityPicker({ value, onChange, onSelect, placeholder, entities, className }: Props) {
+export default function EntityPicker({ value, onChange, onSelect, placeholder, entities, className, domains }: Props) {
+  const t = useTranslation();
+  const guided = domains !== undefined;
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -29,17 +38,30 @@ export default function EntityPicker({ value, onChange, onSelect, placeholder, e
   const keyboardNavRef = useRef(false);
   const listboxId = useId();
 
+  // Entities of the preferred domains first, keeping the original order inside both groups.
+  const ordered = useMemo(() => {
+    if (!domains?.length) return entities;
+    const preferred = new Set(domains);
+    const inDomain = (e: HAEntityOption) => preferred.has(e.entity_id.slice(0, e.entity_id.indexOf('.')));
+    return [...entities.filter(inDomain), ...entities.filter(e => !inDomain(e))];
+  }, [entities, domains]);
+
   const filtered = useMemo(() => {
-    if (entities.length === 0) return [];
+    if (ordered.length === 0) return [];
     const q = value.toLowerCase();
-    if (!q) return entities.slice(0, MAX_RESULTS);
-    return entities
+    if (!q) return ordered.slice(0, MAX_RESULTS);
+    return ordered
       .filter(e =>
         e.entity_id.toLowerCase().includes(q) ||
         (e.friendly_name?.toLowerCase().includes(q) ?? false),
       )
       .slice(0, MAX_RESULTS);
-  }, [entities, value]);
+  }, [ordered, value]);
+
+  const trimmedValue = value.trim();
+  const unknownValue = guided && trimmedValue !== '' && entities.length > 0
+    && !entities.some(e => e.entity_id === trimmedValue);
+  const showEmptyHint = guided && entities.length === 0;
 
   const select = useCallback((entity: HAEntityOption) => {
     onChange(entity.entity_id);
@@ -48,11 +70,11 @@ export default function EntityPicker({ value, onChange, onSelect, placeholder, e
   }, [onChange, onSelect]);
 
   const openDropdown = useCallback(() => {
-    if (entities.length === 0) return;
+    if (entities.length === 0 && !guided) return;
     if (inputRef.current) setRect(inputRef.current.getBoundingClientRect());
     setHighlighted(0);
     setOpen(true);
-  }, [entities.length]);
+  }, [entities.length, guided]);
 
   // Close when clicking outside (input AND dropdown).
   useEffect(() => {
@@ -138,6 +160,23 @@ export default function EntityPicker({ value, onChange, onSelect, placeholder, e
         aria-controls={listboxId}
         aria-activedescendant={open && filtered[highlighted] ? `${listboxId}-${highlighted}` : undefined}
       />
+      {unknownValue && (
+        <span className="field-hint">{t('editor.entityUnknown')}</span>
+      )}
+      {open && showEmptyHint && dropdownStyle && createPortal(
+        <div
+          ref={dropdownRef}
+          className="entity-picker-dropdown"
+          style={dropdownStyle}
+          id={listboxId}
+          role="listbox"
+        >
+          <div className="entity-picker-item" role="option" aria-disabled="true" aria-selected={false}>
+            <span className="entity-picker-name">{t('editor.entitiesNotLoaded')}</span>
+          </div>
+        </div>,
+        document.body,
+      )}
       {open && filtered.length > 0 && dropdownStyle && createPortal(
         <div
           ref={dropdownRef}

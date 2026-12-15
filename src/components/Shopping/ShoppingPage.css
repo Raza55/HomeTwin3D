@@ -91,7 +91,12 @@
 .shopping-category-picker select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font-size:16px; }
 .shopping-category-picker:focus-within { outline:3px solid #2ca98f; outline-offset:2px; }
 .shopping-category-picker option { color:var(--text); background:var(--bg); }
-.shopping-mode .shopping-source, .shopping-mode .shopping-compose, .shopping-mode .shopping-suggestions, .shopping-mode .shopping-help, .shopping-mode .shopping-category-picker { display:none; }
+.shopping-page .shopping-remove { flex-shrink:0; padding:0; border-radius:12px; }
+.shopping-notice-row { display:flex; align-items:center; gap:10px; margin:12px 0; }
+.shopping-notice-row .shopping-notice { flex:1; margin:0; }
+.shopping-page .shopping-clear-done { display:flex; width:100%; margin-top:10px; }
+.shopping-page .shopping-clear-done.armed { background:color-mix(in srgb, #d85b4e 22%, transparent); border-color:#d85b4e; font-weight:600; }
+.shopping-mode .shopping-source, .shopping-mode .shopping-compose, .shopping-mode .shopping-suggestions, .shopping-mode .shopping-help, .shopping-mode .shopping-category-picker, .shopping-mode .shopping-remove { display:none; }
 .shopping-mode .shopping-row { min-height:72px; font-size:20px; }
 .shopping-mode .shopping-mode-bar { position:sticky; top:0; z-index:2; background:var(--bg, #111820); padding:8px 0; }
 @media(max-width:400px) { .shopping-header { gap:8px; } .shopping-header h1 svg { display:none; } .shopping-compose { padding:12px; } .shopping-compose-actions button { padding:10px; } }

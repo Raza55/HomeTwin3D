@@ -5,7 +5,9 @@ import { fineSliderRange } from '../utils/editorControls';
 import { FormPanel, AccordionSection } from './FormPanel';
 import EntityPicker, { type HAEntityOption } from './EntityPicker';
 import { useTranslation } from '../contexts/LanguageContext';
-import { SliderNumberRow } from './EditorSliderControls';
+import { SliderNumberRow, NumberDraftInput } from './EditorSliderControls';
+
+const BLIND_ENTITY_DOMAINS = ['cover'];
 
 export interface BlindPreviewInfo {
   size: { width: number; height: number; depth: number };
@@ -152,6 +154,7 @@ const BlindForm = forwardRef<BlindFormHandle, Props>(function BlindForm({
             onSelect={(e) => { if (!label.trim() && e.friendly_name) setLabel(e.friendly_name); }}
             placeholder="cover.living_room_blind"
             entities={haEntities}
+            domains={BLIND_ENTITY_DOMAINS}
             className="field-input"
           />
         </div>
@@ -244,12 +247,11 @@ const BlindForm = forwardRef<BlindFormHandle, Props>(function BlindForm({
                 value={position[babylonAxis]}
                 onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 value={position[babylonAxis]}
-                onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value) || 0)}
+                onValueChange={(v) => handlePosChange(babylonAxis, v)}
               />
             </div>
           );

@@ -8,7 +8,9 @@
   z-index: 100;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s;
+  /* Hidden dialogs also leave the tab order where inert is not supported. */
+  visibility: hidden;
+  transition: opacity 0.2s, visibility 0s 0.2s;
   backdrop-filter: var(--backdrop-blur);
   -webkit-backdrop-filter: var(--backdrop-blur);
 }
@@ -16,6 +18,21 @@
 .modal-backdrop.visible {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.modal-card:focus { outline: none; }
+
+.modal-error {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--red, #ef4444) 55%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--red, #ef4444) 12%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .light-modal {
@@ -55,6 +72,18 @@
 }
 
 .toggle-switch input { display: none; }
+
+/* Same look as a button with role="switch", reachable by keyboard. */
+.toggle-switch[role="switch"] {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  flex-shrink: 0;
+}
+.toggle-switch[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 12px; }
+.toggle-switch[aria-checked="true"] .toggle-track { background: #1a3a2a; }
+.toggle-switch[aria-checked="true"] .toggle-thumb { transform: translateX(18px); background: var(--green); }
 
 .toggle-track {
   position: absolute;

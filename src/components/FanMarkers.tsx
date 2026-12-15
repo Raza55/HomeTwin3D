@@ -7,7 +7,7 @@ import { floorplanId } from '../babylon/FloorplanBindings';
 import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { fanState, statusIndicatorActive } from '../services/fanState';
-import { getActiveHAConnection } from '../services/haWebSocket';
+import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
 import './FanMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -45,7 +45,7 @@ export default function FanMarkers({ scene, config, states, connected, open, onO
       primaryAction: o.entityId && !o.statusIndicator ? () => {
         const value = fanState(latest.current.states[o.entityId], latest.current.connected), ha = getActiveHAConnection();
         if (!value.available || !ha?.isConnected) return false;
-        void ha.callService('fan', value.on ? 'turn_off' : 'turn_on', o.entityId);
+        void sendActiveCommand('fan', value.on ? 'turn_off' : 'turn_on', o.entityId);
         return true;
       } : undefined,
       interactive: !o.statusIndicator,

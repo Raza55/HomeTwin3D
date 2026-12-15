@@ -142,7 +142,8 @@ export default function CalendarView({ onClose }: Props) {
   const year = focus.getFullYear();
   const rangeStart = useMemo(() => addDays(new Date(year, 0, 1), -14), [year]);
   const rangeEnd = useMemo(() => addDays(new Date(year + 1, 0, 1), 14), [year]);
-  const { backend, calendars, events: loadedEvents, status, refresh } = useCalendarData(rangeStart, rangeEnd, prefs.hiddenCalendars);
+  const { backend, calendars, events: loadedEvents, status, refresh, failingCalendars } = useCalendarData(rangeStart, rangeEnd, prefs.hiddenCalendars);
+  const compactMonth = useMediaQuery(COMPACT_MONTH_QUERY);
   const everything = useMemo(() => loadedEvents.map(e => ({ ...e, summary: assessmentTitle(e.summary, readMeta(e.description).symbol) })), [loadedEvents]);
   const holidayNames = useMemo(() => {
     const names = new Map<string, Set<string>>();
@@ -365,6 +366,9 @@ export default function CalendarView({ onClose }: Props) {
       )}
       {status === 'ready' && !writable.length && <div className="cal-status">{t('calendar.noWritable')}</div>}
       {backend && !backend.live && <div className="cal-status cal-status-demo">{t('calendar.demo')}</div>}
+      {status === 'ready' && failingCalendars.map(c => (
+        <div key={c.entityId} className="cal-status" role="status">{t('calendar.loadFailed', { name: c.name })}</div>
+      ))}
 
       {view !== 'year' && picture && prefs.picturePlacement === 'banner' && <figure className={`cal-picture-banner ${prefs.pictureSize}`}>
         <img key={picture} className={immich.photo ? 'cal-photo-enter' : undefined} src={picture} alt={immich.photo ? t('calendar.immichPhoto') : fmt.monthName.format(focus)} style={{ objectFit: prefs.pictureFit }} />
@@ -420,6 +424,7 @@ export default function CalendarView({ onClose }: Props) {
                   ].filter(Boolean).join(' ');
                   return (
                     <div key={key} className={cls} role="button" tabIndex={0}
+                      aria-label={compactMonth && list.length ? `${fmt.dayLong.format(day)}${marks.holiday ? `, ${marks.holiday}` : ''}, ${t('calendar.dayEventCount', { count: list.length })}` : undefined}
                       onClick={() => { if (key === ymd(focus) && writable.length && !list.length) openNew(day); else setFocus(day); }}
                       onDoubleClick={() => writable.length && openNew(day)}
                       onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setFocus(day); } }}>
@@ -430,8 +435,11 @@ export default function CalendarView({ onClose }: Props) {
                       </div>
                       {marks.special && <SpecialLine items={marks.special} />}
                       {schoolStart && !marks.holiday && <span className="cal-day-school" title={marks.school!.name}>{marks.school!.name}</span>}
-                      <MonthDayEvents count={list.length} moreLabel={count => t('calendar.moreEvents', { count })} onMore={() => { setFocus(day); setDayOpen(true); }}>
-                        {list.map(e => (
+                      <MonthDayEvents compact={compactMonth} count={list.length} moreLabel={count => t('calendar.moreEvents', { count })} onMore={() => { setFocus(day); setDayOpen(true); }}>
+                        {list.map(e => compactMonth ? (
+                          <span key={`${e.calendar}|${e.uid}|${e.recurrenceId}|${e.start.getTime()}`}
+                            className={`cal-chip-bar${e.allDay ? ' all-day' : ''}${examMarked(e) ? ' exam' : ''}`} style={{ ['--event-color' as string]: colorOf(e) }} />
+                        ) : (
                           <button type="button" key={`${e.calendar}|${e.uid}|${e.recurrenceId}|${e.start.getTime()}`}
                             className={`cal-chip${e.allDay ? ' all-day' : ''}${examMarked(e) ? ' exam' : ''}`} style={{ ['--event-color' as string]: colorOf(e) }}
                             onClick={ev => { ev.stopPropagation(); setFocus(day); openEvent(e); }}>
@@ -760,13 +768,34 @@ function WeekView({ weekStart, lessonsFor, lessonColor, lessonLabel, kindOf, exa
   );
 }
 
-/** Measure the space left after date/holiday labels, keeping overflow reachable. */
-function MonthDayEvents({ children, count, moreLabel, onMore }: { children: ReactNode[]; count: number; moreLabel: (n: number) => string; onMore: () => void }) {
+/** Phone month grid: same breakpoint as the CSS that turns event chips into colour bars. */
+const COMPACT_MONTH_QUERY = '(max-width: 600px)';
+const COMPACT_MONTH_BARS = 6;
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia?.(query);
+    if (!list) return;
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener('change', update);
+    return () => list.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}
+
+/**
+ * Measure the space left after date/holiday labels, keeping overflow reachable. On phones
+ * the events are thin colour bars (a tap on the cell selects the day and the day list
+ * below shows them), so up to six fit without measuring.
+ */
+function MonthDayEvents({ children, count, moreLabel, onMore, compact = false }: { children: ReactNode[]; count: number; moreLabel: (n: number) => string; onMore: () => void; compact?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(0);
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element || compact) return;
     const observer = new ResizeObserver(() => {
       const height = element.clientHeight;
       const allFit = count * 25 <= height;
@@ -774,7 +803,13 @@ function MonthDayEvents({ children, count, moreLabel, onMore }: { children: Reac
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [count]);
+  }, [count, compact]);
+  if (compact) {
+    return <div className="cal-day-events compact" ref={ref} aria-hidden="true">
+      {children.slice(0, COMPACT_MONTH_BARS)}
+      {count > COMPACT_MONTH_BARS && <span className="cal-more-count">+{count - COMPACT_MONTH_BARS}</span>}
+    </div>;
+  }
   return <div className="cal-day-events" ref={ref}>
     {children.slice(0, capacity)}
     {count > capacity && <button type="button" className="cal-more" onDoubleClick={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onMore(); }}>{moreLabel(count - capacity)}</button>}

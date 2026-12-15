@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { collectFloorplanBindings, exportFloorplanBindings, importFloorplanBindings, mergeFloorplan, readFloorplanManifest } from './floorplanImport';
 import type { AppConfig, BlindConfig, DisplayConfig, LightConfig, LightGroup, ModelConfig, RoomConfig, ShadowWallConfig, SmartDeviceConfig, TubeConfig } from '../types';
 import {
@@ -16,6 +15,8 @@ import { systemLocationWithNorthOffset } from '../constants/location';
 import { markSharedChange } from './sharedStore';
 
 const CONFIG_KEY = 'config';
+// JSZip (with pako) is only needed for backups: load it on demand, not with every start.
+const loadZip = async () => (await import('jszip')).default;
 
 const DEFAULT_CONFIG: AppConfig = {
   location: systemLocationWithNorthOffset(),
@@ -159,6 +160,7 @@ export async function resetConfig(): Promise<void> {
 
 /** Export config + settings + model as a downloadable ZIP. */
 export async function exportBackup(): Promise<void> {
+  const JSZip = await loadZip();
   const zip = new JSZip();
 
   // Config
@@ -194,6 +196,7 @@ export async function exportBackup(): Promise<void> {
 
 /** Import a ZIP backup. Preserves existing HA token. Returns whether a model was included. */
 export async function importBackup(file: File): Promise<{ ok: boolean; hasModel: boolean; hasSettings: boolean }> {
+  const JSZip = await loadZip();
   const zip = await JSZip.loadAsync(file);
 
   // Config

@@ -21,12 +21,15 @@
   border-radius: 18px;
   width: min(460px, 100%);
   max-height: min(760px, calc(100vh - 32px));
+  max-height: min(760px, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45), 0 0 0 1px color-mix(in srgb, var(--accent) 6%, transparent);
   animation: settings-rise 0.18s ease-out;
 }
+/* The dialog takes focus when it opens; its controls keep their own focus rings. */
+.settings-modal:focus { outline: none; }
 
 @keyframes settings-fade { from { opacity: 0; } }
 @keyframes settings-rise { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
@@ -419,6 +422,11 @@
 
 .settings-field-row > .settings-input { flex: 1; }
 .settings-input:focus { border-color: var(--accent); }
+/* iOS Safari zooms into fields under 16px. On touch screens the dialog is
+   already zoomed by --ui-scale, so only make up the difference. */
+@media (any-pointer: coarse) {
+  .settings-input { font-size: max(13px, calc(16px / var(--ui-scale, 1))); }
+}
 
 /* Slider with value */
 .settings-slider { display: flex; align-items: center; gap: 12px; width: 100%; }
@@ -620,7 +628,7 @@
 /* Phones: full-height sheet */
 @media (max-width: 520px) {
   .settings-backdrop { padding: 0; align-items: flex-end; }
-  .settings-modal { width: 100%; max-height: 92vh; border-radius: 18px 18px 0 0; }
+  .settings-modal { width: 100%; max-height: 92vh; max-height: 92dvh; border-radius: 18px 18px 0 0; }
   .settings-quick-actions { grid-template-columns: 1fr; }
 }
 

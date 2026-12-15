@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HAConnection } from '../../services/haWebSocket';
 import { getSetting } from '../../services/settingsStore';
-import { LOCAL_LIST, addShoppingItem, fetchShoppingItems, fetchShoppingLists, itemKey, learnPurchase, parseShoppingInput, readItems, readPurchases, readStored, type ShoppingItem, type ShoppingList } from '../../services/shopping';
+import { LOCAL_LIST, ShoppingChanges, addShoppingItem, itemKey, learnPurchase, parseShoppingInput, pollShopping, readItems, readPurchases, readStored, removeCompletedShoppingItems, removeShoppingItems, withStatus, type ShoppingItem, type ShoppingList, type ShoppingListCache } from '../../services/shopping';
 
 export function useShopping(demo: boolean, de: boolean) {
   const [list, setList] = useState(() => { const v = readStored<unknown>('shopping.selected', LOCAL_LIST); return typeof v === 'string' ? v : LOCAL_LIST; });
@@ -16,12 +16,23 @@ export function useShopping(demo: boolean, de: boolean) {
   const conn = useRef<HAConnection | null>(null);
   const locked = useRef(false);
   const epoch = useRef(0);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const changes = useRef(new ShoppingChanges());
+  /** A poll found a check-off in flight and left the items alone; load again once it settles. */
+  const skipped = useRef(false);
+  const listCache = useRef<ShoppingListCache>({ lists: null });
+  const listRef = useRef(list);
+  listRef.current = list;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const local = list === LOCAL_LIST;
   const cacheKey = 'shopping.items.' + list;
   const info = lists.find(l => l.id === list);
   const writable = local || connected && loaded && !!info?.available;
   const canAdd = writable && (local || !!((info?.features ?? 0) & 1));
   const canUpdate = writable && (local || !!((info?.features ?? 0) & 4));
+  const canDelete = writable && (local || !!((info?.features ?? 0) & 2));
+  const notConfirmed = de ? 'Nicht bestätigt. Bitte aktualisieren und prüfen, bevor du es erneut versuchst.' : 'Not confirmed. Refresh and check before trying again.';
 
   useEffect(() => {
     const settings = getSetting('connection');
@@ -30,32 +41,40 @@ export function useShopping(demo: boolean, de: boolean) {
     const connection = new HAConnection(settings.haSettings, { onStatusChanged: status => {
       if (!alive) return;
       setConnected(status === 'connected');
-      if (status === 'connected') setTick(n => n + 1);
+      if (status === 'connected') { listCache.current.lists = null; setTick(n => n + 1); }
     } });
     conn.current = connection; connection.connect();
-    const resume = () => { if (!document.hidden && !locked.current) connection.forceReconnect(); };
+    const resume = () => { if (!document.hidden && !locked.current) connection.verify(); };
+    // A changed network needs a fresh socket; a returning tab only a liveness check.
+    const online = () => { if (!locked.current) connection.forceReconnect(); };
     document.addEventListener('visibilitychange', resume);
-    window.addEventListener('online', resume);
-    return () => { alive = false; conn.current = null; document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', resume); connection.dispose(); };
+    window.addEventListener('online', online);
+    return () => { alive = false; conn.current = null; document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', online); connection.dispose(); };
   }, [demo]);
+
+  // Saved copy of the selected list; polls and changes below must not reset it.
+  useEffect(() => {
+    setItems(readItems(cacheKey)); setHistory(readPurchases('shopping.history.' + list));
+    setLoaded(local);
+  }, [list, local, cacheKey]);
 
   useEffect(() => {
     const generation = ++epoch.current;
     let running = false;
-    setItems(readItems(cacheKey)); setHistory(readPurchases('shopping.history.' + list));
-    setLoaded(local);
     const load = async () => {
       const c = conn.current;
       if (!c?.isConnected || running || locked.current) return;
       running = true;
+      const stamp = changes.current.stamp();
       try {
-        const available = await fetchShoppingLists(c);
+        const result = await pollShopping(c, list, listCache.current);
         if (epoch.current !== generation) return;
-        setLists(available);
+        setLists(result.lists);
         if (!local) {
-          if (!available.some(l => l.id === list && l.available)) throw new Error('Unavailable');
-          const next = await fetchShoppingItems(c, list);
+          if (!result.items) throw new Error('Unavailable');
+          const next = result.items;
           if (epoch.current !== generation || locked.current) return;
+          if (!changes.current.accepts(stamp)) { skipped.current = true; return; }
           setItems(next); setLoaded(true);
           try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* online list still works */ }
         }
@@ -84,42 +103,95 @@ export function useShopping(demo: boolean, de: boolean) {
       if (next) { localStorage.setItem(cacheKey, JSON.stringify(next)); setItems(next); }
       return true;
     } catch {
-      setError(de ? 'Nicht bestätigt. Bitte aktualisieren und prüfen, bevor du es erneut versuchst.' : 'Not confirmed. Refresh and check before trying again.');
+      setError(notConfirmed);
       return false;
     } finally { locked.current = false; setBusy(false); setTick(n => n + 1); }
   }
-  async function add(text: string) {
+  /** exact: add text as one item without learning it (undo of a removal). */
+  async function add(text: string, exact = false) {
     if (!canAdd) return false;
     return mutate(async (c, current) => {
       let next = [...current];
       let learned = readPurchases('shopping.history.' + list);
-      for (const name of parseShoppingInput(text)) {
+      for (const name of exact ? [text.trim()].filter(Boolean) : parseShoppingInput(text)) {
         if (next.some(i => i.status === 'needs_action' && itemKey(i.summary) === itemKey(name))) continue;
         if (!local) { if (!c?.isConnected) throw new Error('Offline'); await addShoppingItem(c, list, name, next, canUpdate); }
         const done = next.find(i => i.status === 'completed' && itemKey(i.summary) === itemKey(name));
         if (done && (local || canUpdate)) next = next.map(i => i.uid === done.uid ? { ...i, status: 'needs_action' } : i);
         else next.push({ uid: `local-${Date.now()}-${Math.random().toString(36).slice(2)}`, summary: name, status: 'needs_action' });
         // Persist learning only after a successful operation; it is device-local.
-        learned = learnPurchase(learned, name);
+        if (!exact) learned = learnPurchase(learned, name);
         if (local) { localStorage.setItem(cacheKey, JSON.stringify(next)); setItems(next); }
-        try { localStorage.setItem('shopping.history.' + list, JSON.stringify(learned)); setHistory(learned); } catch { /* optional history */ }
+        if (!exact) try { localStorage.setItem('shopping.history.' + list, JSON.stringify(learned)); setHistory(learned); } catch { /* optional history */ }
       }
       return local ? next : null;
     });
   }
   async function toggle(item: ShoppingItem) {
     if (!canUpdate) return;
-    await mutate(async (c, current) => {
+    if (local) {
+      if (locked.current) return;
       const status = item.status === 'completed' ? 'needs_action' : 'completed';
-      if (!local) { if (!c?.isConnected) throw new Error('Offline'); await c.callService('todo', 'update_item', list, { item: item.uid, status }); return null; }
-      return current.map(i => i.uid === item.uid ? { ...i, status } : i);
+      const next = withStatus(readItems(cacheKey), item.uid, status);
+      try { localStorage.setItem(cacheKey, JSON.stringify(next)); setItems(next); setError(''); } catch { setError(notConfirmed); }
+      return;
+    }
+    // HA list: change the row at once and confirm in the background; other rows stay usable.
+    const c = conn.current;
+    const target = list, key = cacheKey;
+    if (!c?.isConnected) { setError(notConfirmed); return; }
+    setError('');
+    const tracker = changes.current;
+    const run = tracker.toggle(item, status => c.callService('todo', 'update_item', target, { item: item.uid, status }), update => {
+      if (listRef.current === target) setItems(update);
+    });
+    setPending(new Set(tracker.pending));
+    try {
+      if (await run && listRef.current === target) {
+        const status = item.status === 'completed' ? 'needs_action' : 'completed';
+        try { localStorage.setItem(key, JSON.stringify(withStatus(itemsRef.current, item.uid, status))); } catch { /* online list still works */ }
+      }
+    } catch {
+      if (listRef.current === target) setError(notConfirmed);
+    } finally {
+      setPending(new Set(tracker.pending));
+      if (!tracker.pending.size && skipped.current) { skipped.current = false; setTick(n => n + 1); }
+    }
+  }
+  /** Removes items (open or completed) by UID; needs the delete feature of the list. */
+  async function remove(targets: ShoppingItem[]) {
+    if (!canDelete || !targets.length) return false;
+    const uids = targets.map(i => i.uid);
+    return mutate(async (c, current) => {
+      const keep = (i: ShoppingItem) => !uids.includes(i.uid);
+      if (!local) {
+        if (!c?.isConnected) throw new Error('Offline');
+        await removeShoppingItems(c, list, uids);
+        if (listRef.current === list) setItems(prev => prev.filter(keep));
+        return null;
+      }
+      return current.filter(keep);
+    });
+  }
+  async function removeCompleted() {
+    if (!canDelete) return false;
+    return mutate(async (c, current) => {
+      const open = (i: ShoppingItem) => i.status !== 'completed';
+      if (!local) {
+        if (!c?.isConnected) throw new Error('Offline');
+        await removeCompletedShoppingItems(c, list);
+        if (listRef.current === list) setItems(prev => prev.filter(open));
+        return null;
+      }
+      return current.filter(open);
     });
   }
   async function refresh() {
+    listCache.current.lists = null;
     await mutate(async c => {
       if (!local) { if (!c?.isConnected) throw new Error('Offline'); await c.callService('homeassistant', 'update_entity', list); }
       return null;
     });
   }
-  return { list, lists, items, history, local, connected, loaded, busy, error, canAdd, canUpdate, select, add, toggle, refresh };
+  return { list, lists, items, history, local, connected, loaded, busy, pending, error, canAdd, canUpdate, canDelete, select, add, toggle, remove, removeCompleted, refresh };
 }

@@ -1,6 +1,6 @@
 import { markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers } from './useMapMarkers';
-import { getActiveHAConnection } from '../services/haWebSocket';
+import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
 import { coverLongPressService } from '../services/coverLongPress';
 import {useRef} from 'react';
 import {Blinds} from 'lucide-react';
@@ -21,7 +21,7 @@ export default function BlindMarkers({scene,meshes,config,states,onAssign,onOpen
  const toggleBlind=(id:string)=>{
   const ha=getActiveHAConnection(),service=coverLongPressService(latestStates.current[id]);
   if(!ha?.isConnected||!service)return false;
-  void ha.callService('cover',service,id);
+  void sendActiveCommand('cover',service,id);
   return true;
  };
  useMapMarkers(scene,()=>[

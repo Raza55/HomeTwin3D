@@ -241,6 +241,12 @@
   transition: color 0.15s;
   flex-shrink: 0;
   font-family: inherit;
+  /* 32 px hit area; .light-item keeps a 10 px gap between the two buttons. */
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .light-item-dup:hover { color: var(--accent); }
@@ -634,6 +640,78 @@
 }
 
 .toast.show { opacity: 1; }
+
+/* Undo toast: the button must be clickable while the toast is shown. */
+.toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px 4px 16px;
+  z-index: 20;
+}
+.toast.has-action.show { pointer-events: auto; }
+
+.toast-action {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--green);
+  border-radius: 4px;
+  background: none;
+  color: var(--green);
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.06); }
+
+/* Shared publish status in the sidebar footer */
+.editor-shared-status {
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.editor-shared-status.ok { color: var(--green); }
+.editor-shared-status.warn { color: var(--red); }
+
+/* Model load state */
+.editor-load-state {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  max-width: min(420px, calc(100% - 32px));
+  padding: 14px 18px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+.editor-load-state.loading {
+  top: 16px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.editor-load-state.error { border-color: var(--red); }
+.editor-load-state-detail {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.editor-load-state-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 12px;
+}
 
 /* Panel styles moved to src/components/FormPanel/FormPanel.css */
 

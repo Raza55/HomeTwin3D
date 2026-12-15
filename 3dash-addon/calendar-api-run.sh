@@ -17,6 +17,9 @@ if [[ "${FEED}" == "null" || ${#FEED} -lt 16 ]]; then
 else
     bashio::log.info "Calendar feed: enabled at /api/calendar/feed.ics"
 fi
+# Timed events are written as local wall time, so the container needs HA's time zone
+# (the Supervisor sets TZ). Without it times would be read as UTC.
+[[ -z "${TZ:-}" ]] && bashio::log.warning "Calendar API: TZ is not set, event times are treated as UTC"
 DEFAULT="$(bashio::config 'calendar_api_default')"
 [[ "${DEFAULT}" == "null" ]] && DEFAULT=""
 

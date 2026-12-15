@@ -243,3 +243,113 @@ test('a truncated model is rejected and localStorage failure rolls back assets',
     assert.equal(await reader.assets.get('model')!.text(), 'NEW-MODEL');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('phone pages sync without the model; the board fetches it once with progress', async () => {
+  const shared = await import('../src/services/sharedStore');
+  const reader = browser(); use(reader);
+  reader.values.set('config', JSON.stringify(fixtureConfig('Before')));
+  reader.values.set('shared:revision', '1');
+  reader.values.set('shared:modelRevision', '1');
+  reader.assets.set('model', new Blob(['OLD-MODEL']));
+  const originalFetch = globalThis.fetch;
+  let modelRequests = 0;
+  globalThis.fetch = async url => {
+    if (String(url).endsWith('state.json')) return Response.json({ format: 1, revision: 2, updatedAt: 'test', config: fixtureConfig('After'), model: { revision: 2, size: 9 }, objects: [] });
+    if (String(url).endsWith('model.glb')) { modelRequests++; return new Response('NEW-MODEL'); }
+    return new Response(null, { status: 404 });
+  };
+  try {
+    assert.equal(shared.isPhoneRoute('#/shopping'), true);
+    assert.equal(shared.isPhoneRoute('#/mobile/calendar'), true);
+    assert.equal(shared.isPhoneRoute('#/board'), false);
+    assert.equal(shared.isPhoneRoute('#/mobiles'), false);
+    assert.deepEqual(await shared.syncFromShared(4000, { model: false }), { kind: 'updated', revision: 2 });
+    assert.equal(modelRequests, 0, 'phone pages never download the model');
+    assert.equal(JSON.parse(reader.values.get('config')!).rooms[0].label, 'After', 'the configuration is taken');
+    assert.equal(reader.values.get('shared:modelRevision'), '1', 'the model stays marked stale');
+    assert.equal(await reader.assets.get('model')!.text(), 'OLD-MODEL');
+
+    const progress: Array<number | null> = [];
+    assert.deepEqual(await shared.ensureSharedModel(fraction => progress.push(fraction)), { kind: 'updated', revision: 2 });
+    assert.equal(modelRequests, 1);
+    assert.equal(await reader.assets.get('model')!.text(), 'NEW-MODEL');
+    assert.equal(reader.values.get('shared:modelRevision'), '2');
+    assert.equal(progress[0], 0);
+    assert.equal(progress.at(-1), 1, 'progress ends at 100 %');
+    assert.deepEqual(await shared.ensureSharedModel(), { kind: 'current', revision: 2 });
+    assert.equal(modelRequests, 1, 'a current model is not downloaded again');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('ensureSharedModel takes a newer version completely and keeps an unpublished local model', async () => {
+  const shared = await import('../src/services/sharedStore');
+  const reader = browser(); use(reader);
+  reader.values.set('config', JSON.stringify(fixtureConfig('Before')));
+  reader.values.set('shared:revision', '1');
+  reader.values.set('shared:modelRevision', '1');
+  reader.assets.set('model', new Blob(['OLD-MODEL']));
+  const originalFetch = globalThis.fetch;
+  let state = { format: 1, revision: 3, updatedAt: 'test', config: fixtureConfig('Newer'), model: { revision: 3, size: 9 }, objects: [] };
+  let modelRequests = 0;
+  globalThis.fetch = async url => {
+    if (String(url).endsWith('state.json')) return Response.json(state);
+    if (String(url).endsWith('model.glb')) { modelRequests++; return new Response('NEW-MODEL'); }
+    return new Response(null, { status: 404 });
+  };
+  try {
+    assert.deepEqual(await shared.ensureSharedModel(), { kind: 'updated', revision: 3 });
+    assert.equal(JSON.parse(reader.values.get('config')!).rooms[0].label, 'Newer', 'config and model arrive together');
+    assert.equal(await reader.assets.get('model')!.text(), 'NEW-MODEL');
+    assert.equal(modelRequests, 1);
+
+    // A browser with the PIN replaced the model locally and has not published it yet.
+    const writer = browser(); use(writer);
+    writer.values.set('config', JSON.stringify(fixtureConfig('Mine')));
+    writer.values.set('shared:pin', JSON.stringify('pin'));
+    writer.values.set('shared:revision', '3');
+    writer.values.set('shared:modelRevision', '2');
+    writer.values.set('shared:pending', JSON.stringify({ model: true }));
+    writer.assets.set('model', new Blob(['MY-MODEL!']));
+    assert.deepEqual(await shared.ensureSharedModel(), { kind: 'current', revision: 3 });
+    assert.equal(await writer.assets.get('model')!.text(), 'MY-MODEL!');
+    assert.equal(modelRequests, 1);
+    state = { ...state, revision: 4 };
+    assert.deepEqual(await shared.ensureSharedModel(), { kind: 'conflict', revision: 4 }, 'pending edits are never overwritten');
+    assert.equal(await writer.assets.get('model')!.text(), 'MY-MODEL!');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a config publish from a page that skipped the model keeps the model marked stale', async () => {
+  const shared = await import('../src/services/sharedStore');
+  const phone = browser(); use(phone);
+  phone.values.set('config', JSON.stringify(fixtureConfig('Before')));
+  phone.values.set('shared:pin', JSON.stringify('pin'));
+  phone.values.set('shared:revision', '1');
+  phone.values.set('shared:modelRevision', '1');
+  phone.assets.set('model', new Blob(['OLD-MODEL']));
+  const originalFetch = globalThis.fetch;
+  let state: Record<string, unknown> = { format: 1, revision: 2, updatedAt: 'test', config: fixtureConfig('After'), model: { revision: 2, size: 9 }, objects: [] };
+  const uploads: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (init?.method === 'PUT') {
+      uploads.push(target.split('/').pop()!);
+      if (target.endsWith('state.json')) state = JSON.parse(String(init.body));
+      return new Response(null, { status: 201 });
+    }
+    if (target.endsWith('state.json')) return Response.json(state);
+    if (target.endsWith('model.glb')) return new Response('NEW-MODEL');
+    return new Response(null, { status: 404 });
+  };
+  try {
+    assert.deepEqual(await shared.syncFromShared(4000, { model: false }), { kind: 'updated', revision: 2 });
+    phone.values.set('shared:pending', JSON.stringify({ config: true }));
+    assert.deepEqual(await shared.publishShared(), { kind: 'published', revision: 3 });
+    assert.deepEqual(uploads, ['state.json'], 'only the configuration is published');
+    assert.deepEqual(state.model, { revision: 2, size: 9 }, 'the shared model stays referenced');
+    assert.equal(phone.values.get('shared:modelRevision'), '1', 'the old local model is not marked current');
+    assert.deepEqual(await shared.ensureSharedModel(), { kind: 'updated', revision: 3 });
+    assert.equal(await phone.assets.get('model')!.text(), 'NEW-MODEL');
+    assert.equal(phone.values.get('shared:modelRevision'), '2');
+  } finally { globalThis.fetch = originalFetch; }
+});

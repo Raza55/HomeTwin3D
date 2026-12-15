@@ -41,8 +41,9 @@ export default function LocationStep({ onComplete }: Props) {
 
       <div className="onboarding-row">
         <div className="onboarding-field">
-          <label className="onboarding-label">{t('settings.latitude')}</label>
+          <label className="onboarding-label" htmlFor="onb-latitude">{t('settings.latitude')}</label>
           <input
+            id="onb-latitude"
             className="onboarding-input"
             type="number"
             step="0.0001"
@@ -52,8 +53,9 @@ export default function LocationStep({ onComplete }: Props) {
           />
         </div>
         <div className="onboarding-field">
-          <label className="onboarding-label">{t('settings.longitude')}</label>
+          <label className="onboarding-label" htmlFor="onb-longitude">{t('settings.longitude')}</label>
           <input
+            id="onb-longitude"
             className="onboarding-input"
             type="number"
             step="0.0001"

@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { suggestFloorplanMatches } from '../src/services/floorplanMatching.ts';
+// Digest of the large synthetic case, captured from the implementation before the token memo refactor.
+const REFERENCE_DIGEST = 'd4372bded0588800f5b117000e2abe8e052e0a776160e76875c648a878f5eb0c';
 const object = (id, label = 'Küchenspot 2', room = 'Küche') => ({ id, label, room, domain: 'light', entityId: '', position: { x: 0, y: 2, z: 0 } });
 const entity = (id, name, areaName = 'Küche') => ({ entity_id: `light.${id}`, friendly_name: name, areaId: areaName, areaName });
 
@@ -37,4 +40,28 @@ test('position evidence comes from containing mapped room, not arbitrary HA orde
 test('same device domain alone is never sufficient', () => {
   const result = suggestFloorplanMatches([object('a','Deckenpanel','Kind')], [entity('a','Schranklicht','Wohnzimmer')]).get('a');
   assert.equal(result[0].automatic,false);
+});
+test('large synthetic inventory keeps the reference output (token memo refactor guard)', () => {
+  // Deterministic generator: any change of scores, reasons, order or automatic flags changes the digest.
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const pick = (list) => list[Math.floor(rnd() * list.length)];
+  const rooms = ['Küche', 'Wohnzimmer', 'Schlafzimmer', 'Bad', 'Flur', 'Kinderzimmer'];
+  const words = ['Spot', 'Decke', 'Stripe', 'Spiegel', 'Esstisch', 'Bett', 'Lampe', 'Leiste', 'Rollo', 'Play'];
+  const sides = ['links', 'rechts', 'oben', 'unten', 'left', 'right', 'top', ''];
+  const objects = [];
+  for (let i = 0; i < 120; i++) {
+    const room = pick(rooms);
+    objects.push({ id: `o${i}`, label: `${room} ${pick(words)} ${pick(sides)} ${1 + Math.floor(rnd() * 4)}`.trim(), room, domain: rnd() < .85 ? 'light' : 'cover', entityId: rnd() < .2 ? `${'light'}.e${Math.floor(rnd() * 400)}` : '', position: { x: rnd() * 10 - 5, y: 2, z: rnd() * 10 - 5 }, ...(rnd() < .1 ? { haAreaId: pick(rooms) } : {}) });
+  }
+  const entities = [];
+  for (let i = 0; i < 400; i++) {
+    const area = pick(rooms);
+    entities.push({ entity_id: `${rnd() < .85 ? 'light' : 'cover'}.e${i}`, friendly_name: rnd() < .9 ? `${area} ${pick(words)} ${pick(sides)} ${1 + Math.floor(rnd() * 4)}` : undefined, areaId: rnd() < .8 ? area : undefined, areaName: area, deviceName: rnd() < .5 ? `Hue ${pick(words)} ${pick(sides)}` : undefined, group: rnd() < .03, disabled: rnd() < .03 });
+  }
+  const zones = [{ anchor: { x: 0, y: 0, z: 0 }, zone: { width: 4, depth: 4 }, haAreaIds: ['Küche'] }, { anchor: { x: 3, y: 0, z: 3 }, zone: { width: 3, depth: 3, rotationY: 30 }, haAreaIds: ['Bad'] }];
+  const result = suggestFloorplanMatches(objects, entities, zones);
+  const flat = [...result.entries()].map(([id, list]) => [id, list.map(p => [p.entity.entity_id, p.score, p.automatic, p.reasons.join('|')])]);
+  const digest = createHash('sha256').update(JSON.stringify(flat)).digest('hex');
+  assert.equal(digest, REFERENCE_DIGEST);
 });

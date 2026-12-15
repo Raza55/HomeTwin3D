@@ -9,6 +9,7 @@ import { hasConfig, getConfig } from './services/configApi';
 import { getSetting } from './services/settingsStore';
 import { joinedSharedInstallation } from './services/sharedStore';
 import { loadStartPage, startPath } from './services/startPage';
+import AppErrorBoundary from './components/AppErrorBoundary';
 
 const Dashboard = lazy(() => import('./pages/Dashboard/Dashboard'));
 const ConfigEditor = lazy(() => import('./pages/ConfigEditor/ConfigEditor'));
@@ -39,14 +40,16 @@ function AppRoutes() {
   }
 
   return (
-    <Routes>
-      <Route path="/shopping" element={<Suspense fallback={loading}><ShoppingPage /></Suspense>} />
-      <Route path="/board" element={<Suspense fallback={loading}><Dashboard /></Suspense>} />
-      <Route path="/" element={<Suspense fallback={loading}><Dashboard /></Suspense>} />
-      <Route path="/mobile/*" element={<Suspense fallback={loading}><MobileHome /></Suspense>} />
-      <Route path="/editor" element={<Suspense fallback={loading}><ConfigEditor /></Suspense>} />
-      <Route path="/onboarding" element={<Suspense fallback={loading}><Onboarding /></Suspense>} />
-    </Routes>
+    <AppErrorBoundary resetKey={location.pathname}>
+      <Routes>
+        <Route path="/shopping" element={<Suspense fallback={loading}><ShoppingPage /></Suspense>} />
+        <Route path="/board" element={<Suspense fallback={loading}><Dashboard /></Suspense>} />
+        <Route path="/" element={<Suspense fallback={loading}><Dashboard /></Suspense>} />
+        <Route path="/mobile/*" element={<Suspense fallback={loading}><MobileHome /></Suspense>} />
+        <Route path="/editor" element={<Suspense fallback={loading}><ConfigEditor /></Suspense>} />
+        <Route path="/onboarding" element={<Suspense fallback={loading}><Onboarding /></Suspense>} />
+      </Routes>
+    </AppErrorBoundary>
   );
 }
 

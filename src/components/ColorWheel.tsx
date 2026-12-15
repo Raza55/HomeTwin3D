@@ -2,7 +2,10 @@ import { useRef, useEffect, useCallback, useState } from 'react';
 
 interface Props {
   hue: number; // 0-360
+  /** Final hue when the drag ends (pointer up, touch end or leaving the ring). */
   onChange: (hue: number) => void;
+  /** Optional live hue while dragging, e.g. for a throttled preview on the lamp. */
+  onInput?: (hue: number) => void;
 }
 
 const SIZE = 160;
@@ -38,7 +41,7 @@ export function hslToRgb(h: number): { r: number; g: number; b: number } {
   };
 }
 
-export default function ColorWheel({ hue, onChange }: Props) {
+export default function ColorWheel({ hue, onChange, onInput }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragHue, setDragHue] = useState<number | null>(null);
   const dragging = useRef(false);
@@ -111,15 +114,21 @@ export default function ColorWheel({ hue, onChange }: Props) {
     e.preventDefault();
     dragging.current = true;
     const coords = getCoords(e);
-    if (coords) setDragHue(angleFromCenter(coords.x, coords.y));
-  }, [getCoords]);
+    if (!coords) return;
+    const next = angleFromCenter(coords.x, coords.y);
+    setDragHue(next);
+    onInput?.(next);
+  }, [getCoords, onInput]);
 
   const handleMove = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (!dragging.current) return;
     e.preventDefault();
     const coords = getCoords(e);
-    if (coords) setDragHue(angleFromCenter(coords.x, coords.y));
-  }, [getCoords]);
+    if (!coords) return;
+    const next = angleFromCenter(coords.x, coords.y);
+    setDragHue(next);
+    onInput?.(next);
+  }, [getCoords, onInput]);
 
   const handleEnd = useCallback(() => {
     if (!dragging.current) return;

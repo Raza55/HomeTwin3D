@@ -67,8 +67,28 @@ try {
       draft = await save(); assert.equal(draft.allDay, false); assert.equal(draft.hour, 11); assert.equal(draft.minute, 15);
       await page.evaluate(() => editorTest.mount('timed', true));
       assert.equal(await page.getByRole('button', { name: '10:00–10:45 · Math', exact: true }).isDisabled(), true);
+      // Typed input survives Escape and a tap outside; an untouched form closes at once
+      const closed = () => page.evaluate(() => editorTest.closedCount());
+      const before = await closed();
+      await mount('new');
+      await page.locator('.cal-title-input').fill('Elternabend');
+      await page.keyboard.press('Escape');
+      assert.equal(await closed(), before, 'Escape with typed title does not close');
+      assert.equal(await page.getByRole('alert').filter({ hasText: 'Änderungen verwerfen?' }).count(), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getByRole('alert').filter({ hasText: 'Änderungen verwerfen?' }).count(), 0, 'second Escape keeps editing');
+      await page.locator('.cal-editor-backdrop').dispatchEvent('pointerdown');
+      assert.equal(await closed(), before, 'tap outside with typed title does not close');
+      await page.getByRole('button', { name: 'Verwerfen', exact: true }).click();
+      assert.equal(await closed(), before + 1);
+      await mount('new');
+      await page.locator('.cal-editor-backdrop').dispatchEvent('pointerdown');
+      assert.equal(await closed(), before + 2, 'unchanged form closes on a tap outside');
+      await mount('all-day');
+      await page.keyboard.press('Escape');
+      assert.equal(await closed(), before + 3, 'unchanged existing event closes on Escape');
       assert.deepEqual(errors, []);
-      console.log('PASS: ÜL all-day/timed creation, lesson filtering, 45-minute slots, editing, grade preservation, conversions, manual time and read-only controls');
+      console.log('PASS: ÜL all-day/timed creation, lesson filtering, 45-minute slots, editing, grade preservation, conversions, manual time, read-only controls and discard question');
     } finally { await page.close(); }
   }, { gpu: false, timeoutMs: 120000 });
 } finally { await new Promise(resolve => server.close(resolve)); }

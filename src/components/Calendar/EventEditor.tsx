@@ -116,12 +116,35 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
     [profiles, title, parsed.title, titleFocused, readOnly, isUl],
   );
 
+  // Typed or spoken input is not thrown away by a stray tap outside or Escape. Values the
+  // UL mode sets itself (people, timetable) are compared in their effective form.
+  const snapshot = JSON.stringify([title, date, allDay, startMin, duration, endDate, repeat, interval, calendar, location, description,
+    grade ?? null, isUl ? [student] : [...persons].sort(), isUl ? false : timetable, symbol ?? '', subject, newPerson?.trim() ?? '']);
+  const initialSnapshot = useRef(snapshot);
+  const dirty = !readOnly && snapshot !== initialSnapshot.current;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const discardBar = useRef<HTMLDivElement>(null);
+  // On phones the question sits below the fold of the scrolling dialog
+  useEffect(() => { if (confirmDiscard) discardBar.current?.scrollIntoView?.({ block: 'nearest' }); }, [confirmDiscard]);
+  const requestClose = () => {
+    if (busy) return;
+    if (dirty) setConfirmDiscard(true);
+    else onClose();
+  };
+  const escapeRef = useRef(() => {});
+  escapeRef.current = () => {
+    if (busy) return;
+    // A second Escape while the question shows keeps editing
+    if (confirmDiscard) setConfirmDiscard(false);
+    else requestClose();
+  };
+
   useEffect(() => () => recognition.current?.stop(), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') escapeRef.current(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const fmtDay = useMemo(() => new Intl.DateTimeFormat(language, { weekday: 'short', day: 'numeric', month: 'short' }), [language]);
   const describe = (p: QuickParse) => [
@@ -251,7 +274,7 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
   const endLabel = hhmm((startMin + duration) % 1440);
 
   return (
-    <div className="cal-editor-backdrop" onPointerDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+    <div className="cal-editor-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) requestClose(); }}>
       <form className="cal-editor" onSubmit={e => { e.preventDefault(); if (!readOnly) void save(); }} aria-label={existing ? t('calendar.edit') : t('calendar.add')}>
         <div className="cal-editor-head">
           <h3>{readOnly ? t('calendar.details') : existing ? t('calendar.edit') : t('calendar.add')}</h3>
@@ -490,6 +513,16 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
                 ? <button type="button" disabled={busy} onClick={() => save('future')}>{t('calendar.scopeFuture')}</button>
                 : <button type="button" disabled={busy} onClick={() => remove('all')}>{t('calendar.scopeAll')}</button>}
               <button type="button" onClick={() => setAskScope(null)}>{t('calendar.cancel')}</button>
+            </div>
+          </div>
+        )}
+
+        {confirmDiscard && (
+          <div className="cal-scope cal-discard" role="alert" ref={discardBar}>
+            <span>{t('calendar.discardChanges')}</span>
+            <div className="cal-chips">
+              <button type="button" onClick={onClose}>{t('calendar.discard')}</button>
+              <button type="button" className="active" onClick={() => setConfirmDiscard(false)}>{t('calendar.keepEditing')}</button>
             </div>
           </div>
         )}

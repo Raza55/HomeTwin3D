@@ -1,5 +1,6 @@
 import type { HAHistoryPoint } from '../types';
 import { getActiveHAConnection, type HALike } from './haWebSocket';
+import { downsampleHistory } from '../utils/graphGeometry';
 
 // Connection-scoped result and in-flight request caches.
 interface HistoryCache {
@@ -21,7 +22,11 @@ function parsePeriod(period: string): number {
   return 24 * 3600 * 1000;
 }
 
-export async function fetchHistory(entityId: string, period: string): Promise<HAHistoryPoint[]> {
+/**
+ * maxPoints thins long numeric series for drawing (see downsampleHistory) before
+ * caching. Analyses that need every state change (e.g. program starts) omit it.
+ */
+export async function fetchHistory(entityId: string, period: string, options: { maxPoints?: number } = {}): Promise<HAHistoryPoint[]> {
   const conn = getActiveHAConnection();
   if (!conn) throw new Error('HA not connected');
   let cache = caches.get(conn);
@@ -29,7 +34,8 @@ export async function fetchHistory(entityId: string, period: string): Promise<HA
     cache = { data: new Map(), pending: new Map() };
     caches.set(conn, cache);
   }
-  const cacheKey = `${entityId}:${period}`;
+  const { maxPoints } = options;
+  const cacheKey = maxPoints ? `${entityId}:${period}:${maxPoints}` : `${entityId}:${period}`;
   const cached = cache.data.get(cacheKey);
   if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
   if (!conn.isConnected) throw new Error('HA not connected');
@@ -51,10 +57,11 @@ export async function fetchHistory(entityId: string, period: string): Promise<HA
 
     // WS minimal_response returns { entity_id: [{ s: state, lu: last_updated_ts }] }
     const raw = result[entityId] ?? [];
-    const points: HAHistoryPoint[] = raw.map((r) => ({
+    const all: HAHistoryPoint[] = raw.map((r) => ({
       state: r.s,
       last_changed: new Date(r.lu * 1000).toISOString(),
     }));
+    const points = maxPoints ? downsampleHistory(all, maxPoints) : all;
 
     const now = Date.now();
     for (const [key, value] of cache.data) if (now - value.ts >= CACHE_TTL) cache.data.delete(key);

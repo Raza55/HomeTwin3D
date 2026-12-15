@@ -14,7 +14,8 @@ const GRADE_LINE = /^Note: (\d{1,2}) Punkte?\s*$/m;
 const REF_LINE = /^Ref: (\S+)\s*$/m;
 const TIMETABLE_LINE = /^Art: Stundenplan\s*$/m;
 const SYMBOL_LINE = /^Symbol: ([a-z]+)\s*$/m;
-const META_LINES = /^(?:Für: .+|Note: \d{1,2} Punkte?|Ref: \S+|Art: .+|Symbol: [a-z]+)\s*$/gm;
+// Only lines writeMeta writes itself; other "Art: ..." lines stay in the notes
+const META_LINES = /^(?:Für: .+|Note: \d{1,2} Punkte?|Ref: \S+|Art: Stundenplan|Symbol: [a-z]+)\s*$/gm;
 
 export interface EventMeta {
   /** Description without the data lines (the notes field). */

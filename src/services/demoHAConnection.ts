@@ -396,6 +396,10 @@ export class DemoHAConnection {
         attrs.color_mode = 'color_temp';
       }
       if (data?.white_value !== undefined) attrs.white_value = data.white_value as number;
+      // White channel as current HA sends it: white mode level or the extra RGBW / RGBWW channels.
+      if (typeof data?.white === 'number') attrs.brightness = Math.max(1, Math.min(255, data.white));
+      if (Array.isArray(data?.rgbw_color)) attrs.rgbw_color = data.rgbw_color as number[];
+      if (Array.isArray(data?.rgbww_color)) attrs.rgbww_color = data.rgbww_color as number[];
       if (data?.effect !== undefined) attrs.effect = data.effect as string;
       this.updateState(entityId, 'on', attrs);
       return;
@@ -447,6 +451,9 @@ export class DemoHAConnection {
 
   /** No-op: the demo adapter has no real socket to reconnect. */
   forceReconnect(): void {}
+
+  /** No-op: the demo adapter is always alive. */
+  verify(): void {}
 
   dispose(): void {
     this.disposed = true;

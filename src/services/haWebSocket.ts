@@ -20,6 +20,11 @@ export interface HALike {
   readonly isConnected: boolean;
   /** Tear down the current socket and reconnect immediately. */
   forceReconnect(): void;
+  /**
+   * Check that the socket is still alive (ping) and reconnect only when it is
+   * not. Use after the app returns from the background instead of forceReconnect.
+   */
+  verify?(timeoutMs?: number): void;
   dispose(): void;
 }
 
@@ -28,10 +33,55 @@ let activeConnection: HALike | null = null;
 export function setActiveHAConnection(conn: HALike | null) { activeConnection = conn; }
 export function getActiveHAConnection(): HALike | null { return activeConnection; }
 
+/** Window event for a failed device command; the board shows a short notice. */
+export const COMMAND_FAILED_EVENT = 'hometwin:command-failed';
+export type CommandFailureReason = 'offline' | 'failed';
+export interface CommandFailedDetail { reason: CommandFailureReason; domain: string; service: string; entityId: string; }
+
+export class CommandError extends Error {
+  readonly reason: CommandFailureReason;
+  constructor(reason: CommandFailureReason, message: string) { super(message); this.name = 'CommandError'; this.reason = reason; }
+}
+
+export function reportCommandFailure(detail: CommandFailedDetail): void {
+  if (typeof window === 'undefined' || typeof CustomEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent<CommandFailedDetail>(COMMAND_FAILED_EVENT, { detail }));
+}
+
+/**
+ * Sends one device command. A missing connection or a failed call is logged,
+ * reported through COMMAND_FAILED_EVENT and rejects, so callers can roll back.
+ */
+export function runCommand(conn: HALike | null | undefined, domain: string, service: string, entityId: string, data?: Record<string, unknown>): Promise<void> {
+  if (!conn?.isConnected) {
+    reportCommandFailure({ reason: 'offline', domain, service, entityId });
+    return Promise.reject(new CommandError('offline', 'Not connected'));
+  }
+  let call: Promise<void>;
+  try { call = Promise.resolve(conn.callService(domain, service, entityId, data)); } catch (err) { call = Promise.reject(err); }
+  return call.catch((err: unknown) => {
+    console.warn('[Command]', domain, service, entityId, err);
+    reportCommandFailure({ reason: 'failed', domain, service, entityId });
+    throw err instanceof Error ? err : new CommandError('failed', String(err));
+  });
+}
+
+/** Fire and forget variant for marker quick actions: never rejects, resolves false on failure. */
+export function sendActiveCommand(domain: string, service: string, entityId: string, data?: Record<string, unknown>): Promise<boolean> {
+  return runCommand(activeConnection, domain, service, entityId, data).then(() => true, () => false);
+}
+
 export interface HAConnectOptions {
   url: string;
   port: number;
   token: string;
+  /**
+   * Whether to receive entity states after login. true: always subscribe to
+   * state changes and fetch the full state list; false: never. Default
+   * (undefined): subscribe only with an onStateChanged callback and fetch the
+   * list only with an onInitialStates callback.
+   */
+  receiveStates?: boolean;
 }
 
 /** Build a WebSocket URL, using wss:// when the page is served over HTTPS. */
@@ -73,6 +123,15 @@ export class HAConnection {
   private authRejected = false;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * HA answered auth_ok on the current socket. An open socket is not usable
+   * before that: HA reads the first message as the login.
+   */
+  private authenticated = false;
+  /** Our auth message went out on the current socket. */
+  private authSent = false;
+  /** Reconnects when the handshake (open to auth_ok) stalls. */
+  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private pendingResults = new Map<number, {
     resolve: (value?: unknown) => void;
@@ -89,6 +148,8 @@ export class HAConnection {
 
   connect(): void {
     if (this.disposed) return;
+    this.authenticated = false;
+    this.authSent = false;
     this.callbacks.onStatusChanged?.('connecting');
 
     const { url, port } = this.options;
@@ -102,6 +163,12 @@ export class HAConnection {
       console.warn('[HAConnection] Invalid WebSocket URL:', wsUrl, err);
       return;
     }
+    const socket = this.ws;
+    this.clearHandshakeTimer();
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = null;
+      if (!this.authenticated) this.forceReconnect();
+    }, 15000);
 
     this.ws.onopen = () => {
       // Wait for auth_required from HA
@@ -112,16 +179,24 @@ export class HAConnection {
 
       if (msg.type === 'auth_required') {
         this.send({ type: 'auth', access_token: this.options.token });
+        this.authSent = true;
         return;
       }
 
       if (msg.type === 'auth_ok') {
+        this.authenticated = true;
+        this.clearHandshakeTimer();
         this.callbacks.onStatusChanged?.('connected');
+        const { receiveStates } = this.options;
         // Subscribe to state changes
-        this.send({ id: this.msgId++, type: 'subscribe_events', event_type: 'state_changed' });
+        if (receiveStates ?? !!this.callbacks.onStateChanged) {
+          this.send({ id: this.msgId++, type: 'subscribe_events', event_type: 'state_changed' });
+        }
         // Fetch initial states
-        this.statesRequestId = this.msgId;
-        this.send({ id: this.msgId++, type: 'get_states' });
+        if (receiveStates ?? !!this.callbacks.onInitialStates) {
+          this.statesRequestId = this.msgId;
+          this.send({ id: this.msgId++, type: 'get_states' });
+        }
         // Start pinging so a silently-dropped (zombie) socket is detected
         this.startHeartbeat();
         // A new socket knows nothing of the old one's subscriptions
@@ -130,6 +205,14 @@ export class HAConnection {
       }
 
       if (msg.type === 'auth_invalid') {
+        this.clearHandshakeTimer();
+        if (!this.authSent) {
+          // HA read some other message as the login: a protocol slip, not a
+          // rejected token. Drop this socket; onclose reconnects.
+          this.callbacks.onStatusChanged?.('error');
+          try { socket.close(); } catch { /* already closing */ }
+          return;
+        }
         this.authRejected = true;
         this.callbacks.onStatusChanged?.('auth_error');
         return;
@@ -173,6 +256,8 @@ export class HAConnection {
     };
 
     this.ws.onclose = () => {
+      this.authenticated = false;
+      this.clearHandshakeTimer();
       this.stopHeartbeat();
       this.failPendingResults(new Error('Connection closed'));
       if (this.disposed) return;
@@ -189,6 +274,8 @@ export class HAConnection {
    */
   forceReconnect(): void {
     if (this.disposed || this.authRejected) return;
+    this.authenticated = false;
+    this.clearHandshakeTimer();
     this.stopHeartbeat();
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     if (this.ws) {
@@ -200,6 +287,28 @@ export class HAConnection {
     // Fail any in-flight requests so callers don't hang on the dead socket
     this.failPendingResults(new Error('Reconnecting'));
     this.connect();
+  }
+
+  /**
+   * Check a possibly stale socket (e.g. after the app returns from the
+   * background) without dropping a healthy one: an authenticated socket gets a
+   * ping and is only replaced when no pong arrives within `timeoutMs`. A closed
+   * socket reconnects at once; a handshake in progress is left to its watchdog.
+   */
+  verify(timeoutMs = 2500): void {
+    if (this.disposed || this.authRejected) return;
+    if (!this.isConnected) {
+      if (this.ws && this.handshakeTimer && this.ws.readyState !== WebSocket.CLOSING && this.ws.readyState !== WebSocket.CLOSED) return;
+      this.forceReconnect();
+      return;
+    }
+    this.send({ id: this.msgId++, type: 'ping' });
+    if (this.pongTimer) clearTimeout(this.pongTimer);
+    this.pongTimer = setTimeout(() => this.forceReconnect(), timeoutMs);
+  }
+
+  private clearHandshakeTimer(): void {
+    if (this.handshakeTimer) { clearTimeout(this.handshakeTimer); this.handshakeTimer = null; }
   }
 
   /** Periodically ping HA; if no pong returns in time, the socket is dead → reconnect. */
@@ -230,7 +339,8 @@ export class HAConnection {
 
   /** Send an arbitrary WS message and return the result. */
   request(msg: Record<string, unknown>): Promise<unknown> {
-    if (this.ws?.readyState !== WebSocket.OPEN) {
+    // Before auth_ok HA would read the request as a (malformed) login.
+    if (!this.isConnected) {
       return Promise.reject(new Error('Connection is not open'));
     }
 
@@ -247,10 +357,11 @@ export class HAConnection {
   subscribe(msg: Record<string, unknown>, onEvent: (event: unknown) => void): () => void {
     const sub = { msg, onEvent, id: null as number | null };
     this.subscriptions.add(sub);
-    if (this.ws?.readyState === WebSocket.OPEN) this.sendSubscription(sub);
+    // Before auth_ok the auth_ok branch sends it, exactly once.
+    if (this.isConnected) this.sendSubscription(sub);
     return () => {
       if (!this.subscriptions.delete(sub)) return;
-      if (sub.id != null && this.ws?.readyState === WebSocket.OPEN) {
+      if (sub.id != null && this.isConnected) {
         this.request({ type: 'unsubscribe_events', subscription: sub.id }).catch(() => { /* socket gone: nothing to end */ });
       }
     };
@@ -268,11 +379,13 @@ export class HAConnection {
   }
 
   get isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
+    return this.authenticated && this.ws?.readyState === WebSocket.OPEN;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.authenticated = false;
+    this.clearHandshakeTimer();
     this.stopHeartbeat();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.subscriptions.clear();

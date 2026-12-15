@@ -7,7 +7,7 @@ import { floorplanId } from '../babylon/FloorplanBindings';
 import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { coffeeState, coffeeProgram, COFFEE_CUP_WARMER_KEY } from '../services/coffeeState';
-import { getActiveHAConnection } from '../services/haWebSocket';
+import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
 import './CoffeeMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -51,7 +51,7 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
       primaryAction: o.entityId ? () => {
         const value = coffeeState(o, latest.current.states, latest.current.connected, Date.now()), ha = getActiveHAConnection();
         if (!value.canPower || value.inProgress || !ha?.isConnected) return false;
-        void ha.callService('switch', value.on ? 'turn_off' : 'turn_on', o.entityId);
+        void sendActiveCommand('switch', value.on ? 'turn_off' : 'turn_on', o.entityId);
         return true;
       } : undefined,
       stack: { group: 'coffee', width: 140, height: 72 },

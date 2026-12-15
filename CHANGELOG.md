@@ -1,5 +1,43 @@
 # Änderungsverlauf
 
+## 0.5.103 · Schnellerer Start, stabilere Verbindung, bessere Bedienung (15.12.2026)
+
+**Start und Laden**
+
+- Handy Startseite, Einkaufsliste und Kalender laden den Babylon Kern (rund 3 MB) nicht mehr. Der Einstiegschunk schrumpft von 139 kB auf 46 kB, JSZip wird erst für Sicherung und Import geladen. `npm run check:chunks` sichert das nach jedem Build ab.
+- Diese Seiten laden auch das gemeinsame Modell nicht mehr vorab. Board und Editor holen ein geändertes Modell beim Öffnen und zeigen dabei eine Fortschrittsanzeige; schlägt das Laden fehl, erscheint eine Fehlerkarte mit Wiederholen statt einer leeren Szene.
+- Nach einem Add-on Update lädt eine offene Seite den neuen Stand selbst (Prüfung über `version.json`, nur ohne laufende Bedienung). Fehlende Programmteile nach einem Update führen zu einem einmaligen Neuladen; jeder andere Fehler zeigt eine Seite mit Neuladen statt eines weißen Bildschirms.
+
+**Verbindung zu Home Assistant**
+
+- Beim Aufwecken des Tablets prüft ein Ping die bestehende Verbindung, statt sie zu trennen. Lampen und Rollos werden erst nach drei Sekunden ohne Verbindung als nicht verfügbar gezeigt; kurze Unterbrechungen flackern nicht mehr.
+- Befehle gehen erst nach erfolgreicher Anmeldung hinaus. Eine Anmeldung, die nicht innerhalb von 15 Sekunden gelingt, startet neu.
+- Ein Neuverbinden schreibt die Konfiguration nicht mehr neu und veröffentlicht keine leere Revision der gemeinsamen Version. Türen und Saugroboter übernehmen den Zustand direkt nach dem Verbinden.
+- Verbindungen ohne Zustandsanzeige (Einkaufsliste, Bereichssuche) abonnieren keine Zustandsänderungen mehr. Die Handy Startseite aktualisiert sich höchstens einmal pro Sekunde.
+
+**Bedienung**
+
+- Fehlgeschlagene Gerätebefehle zeigen einen kurzen Hinweis am Board, ohne Verbindung einen eigenen Hinweis. Schieberegler für Helligkeit, Farbe und Lautstärke senden gedrosselt und springen nicht mehr zurück; der Weißkanal verwendet die aktuellen Farbmodi von Home Assistant.
+- Sensorverläufe über lange Zeiträume werden ausgedünnt und können die Seite nicht mehr zum Absturz bringen; ohne Daten erscheint ein Hinweis statt einer endlosen Ladeanzeige.
+- Popups, Detaildialoge und Energieansicht haben auf Touch Geräten Bedienflächen von mindestens 44 Pixeln und folgen der Bedienelementgröße. Die Energieansicht verdeckt die Ansichtsknöpfe nicht mehr. Eingabefelder lösen auf dem iPhone keinen Zoom mehr aus.
+- Akkus von Handys und Tablets der Companion App färben das Haus nicht mehr rot. „Alle schlafen“ lässt sich während der Fahrt anhalten. Die Tour bleibt vollständig im Bild.
+- Einkaufsliste: Abhaken wirkt sofort und sperrt nur den angetippten Artikel; Artikel lassen sich entfernen und erledigte gesammelt löschen.
+- Kalender: Auf dem Handy zeigt die Monatsansicht Terminbalken, ein Tipp auf den Tag öffnet die Tagesliste. Der Termineditor verwirft ungespeicherte Eingaben nicht mehr ohne Rückfrage. Fehlerhafte oder ausbleibende Kalenderabos werden angezeigt. Ältere Dialoge halten den Fokus, schließen mit Escape und geben den Fokus zurück.
+- Kalender API: Wahrheitswerte aus GET Anfragen (`false`, `0`) und Zeitzonen werden korrekt ausgewertet, ungültige Daten abgelehnt.
+- Onboarding: Start mit dem Beispielmodell ohne eigene GLB, gespeicherte Zugangsdaten bleiben erhalten, das Portfeld lässt sich leeren.
+
+**Editor**
+
+- Es ist immer nur ein Formular offen. Löschen oder Umsortieren passt die gerade bearbeitete Position an, damit Speichern nicht ein anderes Objekt überschreibt.
+- Löschen lässt sich sechs Sekunden lang rückgängig machen. Die Statusanzeige zeigt den echten Stand der gemeinsamen Version statt pauschal „synchronisiert“.
+- Doppelte Entity IDs bei Lampen werden verhindert, die Entity Auswahl zeigt passende Domänen zuerst. Zahlenfelder lassen sich leeren und mit Minus beginnen, ohne dass das Objekt springt.
+- Ladeanzeige und Fehlerzustand beim Laden des Modells; der Zuordnungsassistent rechnet Vorschläge nicht mehr bei jedem Schritt neu.
+
+**Darstellung**
+
+- Beim Drehen und Zoomen per Touch entfällt die Trefferprüfung des ganzen Modells pro Bild. Die Schattenbündelung und die Erkennung von Szenenänderungen prüfen weniger pro Bild; Wolken halten die Darstellung ohne Wind nicht mehr wach.
+- Eine geänderte Auflösung der Sonnenschatten erzeugt keine Schattenkarte mehr, die jedes Bild neu berechnet wird.
+
 ## 0.5.102 · Kleineres Bundle und schnellerer Start (23.11.2026)
 
 - Babylon wird pro Modul statt aus dem Sammelpaket importiert. Der Babylon Kern schrumpft von rund 8 MB auf rund 3 MB; Shader liegen je Grafikschnittstelle in eigenen Dateien (GLSL für WebGL, WGSL für WebGPU) und werden erst beim ersten Material geladen, seltene Teile folgen bei Bedarf.

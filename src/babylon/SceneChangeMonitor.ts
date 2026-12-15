@@ -34,8 +34,6 @@ type ShadedMaterial = Material & {
   getAlphaTestTexture?: () => { uniqueId: number } | null;
 };
 
-const color = (c: ColorLike) => (c ? `${c.r},${c.g},${c.b}` : '-');
-
 /** Number of values readMaterialState() writes. */
 export const MATERIAL_STATE_SIZE = 14;
 
@@ -69,7 +67,11 @@ export class SceneChangeMonitor {
   private lastActive: AbstractMesh[] = [];
   private lights: number[] = [];
   private dynamicVersion = -1;
-  private background = '';
+  /** clearColor rgb, fogColor rgb, fogStart, fogEnd (numbers, no string per frame). */
+  private background = new Float64Array(8).fill(NaN);
+  private backgroundScratch = new Float64Array(8);
+  /** Reused flat list of scene lights plus clustered children. */
+  private flatLights: Light[] = [];
   /** What the last check() found changed first (diagnostics for the perf overlay). */
   lastReason = '';
 
@@ -104,8 +106,7 @@ export class SceneChangeMonitor {
     const version = getDynamicTextureVersion();
     if (version !== this.dynamicVersion) { this.dynamicVersion = version; note('texture'); }
 
-    const background = `${color(scene.clearColor)}/${color(scene.fogColor)}/${scene.fogStart}/${scene.fogEnd}`;
-    if (background !== this.background) { this.background = background; note('background'); }
+    if (this.backgroundChanged()) note('background');
 
     if (this.lightsChanged(scene.lights)) note('lights');
 
@@ -150,25 +151,48 @@ export class SceneChangeMonitor {
     return changed;
   }
 
+  private backgroundChanged(): boolean {
+    const scene = this.scene, next = this.backgroundScratch, clear = scene.clearColor as ColorLike, fog = scene.fogColor as ColorLike;
+    next[0] = clear ? clear.r : -1; next[1] = clear ? clear.g : -1; next[2] = clear ? clear.b : -1;
+    next[3] = fog ? fog.r : -1; next[4] = fog ? fog.g : -1; next[5] = fog ? fog.b : -1;
+    next[6] = scene.fogStart; next[7] = scene.fogEnd;
+    let changed = false;
+    for (let k = 0; k < 8; k++) if (next[k] !== this.background[k]) { changed = true; break; }
+    if (changed) this.background.set(next);
+    return changed;
+  }
+
   private lightsChanged(sceneLights: Light[]): boolean {
     // Clustered emitters leave scene.lights; their container lists them.
-    const lights: Light[] = [];
+    const lights = this.flatLights;
+    lights.length = 0;
     for (const light of sceneLights) {
       lights.push(light);
       const children = (light as Light & { lights?: Light[] }).lights;
-      if (Array.isArray(children)) lights.push(...children);
+      if (Array.isArray(children)) for (let i = 0; i < children.length; i++) lights.push(children[i]);
     }
     const values = this.lights;
     let index = 0, changed = values.length !== lights.length * 12;
-    const push = (value: number) => { if (values[index] !== value) { values[index] = value; changed = true; } index++; };
-    for (const light of lights) {
+    for (let i = 0; i < lights.length; i++) {
+      const light = lights[i];
       const l = light as Light & { direction?: { x: number; y: number; z: number }; position?: { x: number; y: number; z: number } };
-      push(light.isEnabled() ? 1 : 0); push(light.intensity); push(light.shadowEnabled ? 1 : 0);
-      push(light.diffuse.r); push(light.diffuse.g); push(light.diffuse.b);
-      push(l.direction?.x ?? 0); push(l.direction?.y ?? 0); push(l.direction?.z ?? 0);
-      push(l.position?.x ?? 0); push(l.position?.y ?? 0); push(l.position?.z ?? 0);
+      const d = l.direction, p = l.position, c = light.diffuse;
+      if (values[index] !== (light.isEnabled() ? 1 : 0)) { values[index] = light.isEnabled() ? 1 : 0; changed = true; }
+      if (values[index + 1] !== light.intensity) { values[index + 1] = light.intensity; changed = true; }
+      if (values[index + 2] !== (light.shadowEnabled ? 1 : 0)) { values[index + 2] = light.shadowEnabled ? 1 : 0; changed = true; }
+      if (values[index + 3] !== c.r) { values[index + 3] = c.r; changed = true; }
+      if (values[index + 4] !== c.g) { values[index + 4] = c.g; changed = true; }
+      if (values[index + 5] !== c.b) { values[index + 5] = c.b; changed = true; }
+      if (values[index + 6] !== (d ? d.x : 0)) { values[index + 6] = d ? d.x : 0; changed = true; }
+      if (values[index + 7] !== (d ? d.y : 0)) { values[index + 7] = d ? d.y : 0; changed = true; }
+      if (values[index + 8] !== (d ? d.z : 0)) { values[index + 8] = d ? d.z : 0; changed = true; }
+      if (values[index + 9] !== (p ? p.x : 0)) { values[index + 9] = p ? p.x : 0; changed = true; }
+      if (values[index + 10] !== (p ? p.y : 0)) { values[index + 10] = p ? p.y : 0; changed = true; }
+      if (values[index + 11] !== (p ? p.z : 0)) { values[index + 11] = p ? p.z : 0; changed = true; }
+      index += 12;
     }
     values.length = index;
+    lights.length = 0;
     return changed;
   }
 }

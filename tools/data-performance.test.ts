@@ -207,3 +207,107 @@ test('door pose timer waits for the earliest transition and stops after tilt', a
   assert.equal(nextDoorPoseDelay([{ ...doors[0], door: { kind: 'entrance' } }], states, now), null);
   assert.equal(nextDoorPoseDelay(doors, { 'sensor.temperature': { ...state, state: 'off' } }, now), null);
 });
+
+/** Fake HA socket: records sent messages; `receive` delivers a server message. */
+async function fakeHASockets() {
+  const { HAConnection } = await import('../src/services/haWebSocket');
+  const sockets: FakeHASocket[] = [];
+  class FakeHASocket {
+    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+    readyState = 1;
+    onopen: (() => void) | null = null; onmessage: ((ev: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null; onclose: (() => void) | null = null;
+    sent: Record<string, unknown>[] = [];
+    constructor(public url: string) { sockets.push(this); }
+    send(data: string) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; this.onclose?.(); }
+    receive(msg: object) { this.onmessage?.({ data: JSON.stringify(msg) }); }
+    types() { return this.sent.map(m => m.type); }
+  }
+  const originals = { WebSocket: globalThis.WebSocket, window: (globalThis as { window?: unknown }).window };
+  Object.assign(globalThis, { WebSocket: FakeHASocket, window: { location: { protocol: 'http:' } } });
+  const login = (socket: FakeHASocket) => { socket.receive({ type: 'auth_required' }); socket.receive({ type: 'auth_ok' }); };
+  return { HAConnection, sockets, login, restore: () => Object.assign(globalThis, originals) };
+}
+const testOptions = { url: '192.0.2.10', port: 8123, token: 'test-only' };
+
+test('an open socket is not usable before auth_ok: requests are refused, subscriptions are sent once', async () => {
+  const { HAConnection, sockets, restore } = await fakeHASockets();
+  const connection = new HAConnection(testOptions, {});
+  try {
+    connection.connect();
+    sockets[0].receive({ type: 'auth_required' });
+    assert.equal(connection.isConnected, false, 'open but unauthenticated is not connected');
+    await assert.rejects(connection.request({ type: 'get_config' }), /not open/);
+    connection.subscribe({ type: 'render_template', template: 'x' }, () => {});
+    assert.deepEqual(sockets[0].types(), ['auth'], 'nothing but the login goes out before auth_ok');
+    sockets[0].receive({ type: 'auth_ok' });
+    assert.equal(connection.isConnected, true);
+    assert.equal(sockets[0].types().filter(t => t === 'render_template').length, 1, 'subscription sent exactly once');
+  } finally { connection.dispose(); restore(); }
+});
+
+test('auth_invalid before our login is a protocol slip and does not stop reconnects', async () => {
+  const { HAConnection, sockets, restore } = await fakeHASockets();
+  const statuses: string[] = [];
+  const connection = new HAConnection(testOptions, { onStatusChanged: s => statuses.push(s) });
+  try {
+    connection.connect();
+    sockets[0].receive({ type: 'auth_invalid' });
+    assert.ok(!statuses.includes('auth_error'));
+    assert.equal(sockets[0].readyState, 3, 'the slipped socket is dropped');
+    connection.forceReconnect();
+    assert.equal(sockets.length, 2, 'the connection keeps trying');
+  } finally { connection.dispose(); restore(); }
+});
+
+test('verify pings a healthy socket and reconnects only without pong', async () => {
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const statuses: string[] = [];
+  const connection = new HAConnection(testOptions, { onStatusChanged: s => statuses.push(s) });
+  try {
+    connection.connect(); login(sockets[0]);
+    const before = statuses.length;
+    connection.verify(40);
+    const pings = sockets[0].sent.filter(m => m.type === 'ping');
+    assert.equal(pings.length, 1, 'one ping');
+    sockets[0].receive({ id: pings[0].id, type: 'pong' });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(sockets.length, 1, 'healthy socket is kept');
+    assert.equal(statuses.length, before, 'no status flicker');
+    connection.verify(40);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(sockets.length, 2, 'a silent socket is replaced');
+    assert.equal(statuses.at(-1), 'connecting');
+    connection.verify(40); // handshake in progress: left to the watchdog
+    assert.equal(sockets.length, 2);
+  } finally { connection.dispose(); restore(); }
+});
+
+test('state stream and state list are requested only by callers that use them', async () => {
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const statusOnly = new HAConnection(testOptions, { onStatusChanged: () => {} });
+  const full = new HAConnection(testOptions, { onStateChanged: () => {}, onInitialStates: () => {} });
+  const optedOut = new HAConnection({ ...testOptions, receiveStates: false }, { onStateChanged: () => {}, onInitialStates: () => {} });
+  try {
+    statusOnly.connect(); login(sockets[0]);
+    full.connect(); login(sockets[1]);
+    optedOut.connect(); login(sockets[2]);
+    assert.deepEqual(sockets[0].types(), ['auth']);
+    assert.deepEqual(sockets[1].types(), ['auth', 'subscribe_events', 'get_states']);
+    assert.deepEqual(sockets[2].types(), ['auth']);
+  } finally { statusOnly.dispose(); full.dispose(); optedOut.dispose(); restore(); }
+});
+
+test('a reconnect neither rewrites the config nor skips the snapshot signal', async () => {
+  const { readFileSync } = await import('node:fs');
+  // Bundled into .qa/, so the source sits one level up as well.
+  const source = readFileSync(new URL('../src/pages/Dashboard/Dashboard.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /updateConfig\(\s*\{\s*location\s*\}\s*\)/, 'HA coordinates must not publish a shared config revision');
+  const initial = source.slice(source.indexOf('onInitialStates:'), source.indexOf('onInitialStates:') + 1500);
+  assert.match(initial, /snapshotSignalRef\.current = true/, 'the state snapshot must broadcast to entity signal consumers');
+  // A broadcast in the socket handler renders signal consumers with the old states
+  // object; it has to wait for the commit that passes the new one.
+  assert.doesNotMatch(initial.slice(0, initial.indexOf('refreshQuickStates')), /notifyEntityStates\(\)/, 'no broadcast before the snapshot render commits');
+  assert.match(source, /useEffect\(\(\) => \{\s*if \(!snapshotSignalRef\.current\) return;\s*snapshotSignalRef\.current = false;\s*notifyEntityStates\(\);\s*\}\);/, 'post-commit broadcast effect');
+});

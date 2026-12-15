@@ -545,6 +545,30 @@
 .onboarding-muted { color: var(--muted); margin-top: 12px; }
 .onboarding-error { color: var(--red); margin-top: 12px; }
 
+/* Touch screens: iOS Safari zooms into fields under 16px; buttons get a 44px target. */
+@media (any-pointer: coarse) {
+  .onboarding-input { font-size: 16px; }
+  .onboarding-btn { min-height: 44px; }
+}
+
+/* Slides receive focus on step change; the heading inside carries the context. */
+.onboarding-slide:focus { outline: none; }
+
+/* Upload without real progress: an indeterminate bar instead of a fake percentage. */
+.onboarding-upload-progress.indeterminate .onboarding-upload-progress-fill {
+  width: 35%;
+  animation: onboarding-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes onboarding-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-upload-progress.indeterminate .onboarding-upload-progress-fill { width: 100%; animation: none; opacity: .6; }
+}
+.onboarding-upload:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.onboarding-warning { color: var(--yellow); font-size: 12px; line-height: 1.5; }
+
 .onboarding-notice {
   max-width: 460px;
   margin: 0 auto;

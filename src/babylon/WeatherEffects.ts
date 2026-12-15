@@ -19,6 +19,14 @@ import { isTabletClass } from './DeviceClass';
 const EMIT_HEIGHT = 15; // spawn height above ground
 /** Precipitation falls in a ring around the building, densest close to it. */
 const PRECIP_RADIUS = 48;
+/**
+ * Without visible wind (and outside the day demo) horizon clouds advance in
+ * steps this far apart, so a still view can drop to the floor frame rate
+ * instead of re-rendering every frame for an imperceptible drift.
+ */
+const CALM_CLOUD_STEP_S = 5;
+const CLOUD_NIGHT_TINT = new Color3(.12, .14, .2);
+const CLOUD_DAY_TINT = new Color3(1, 1, 1);
 
 export interface WeatherEffectsContext {
   updateWeather(data: WeatherData): number;
@@ -283,6 +291,23 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
   let flashStart = -1, nextFlash = 0, flashAdded = 0;
   const hemi = () => scene.lights.find(l => l instanceof HemisphericLight) as HemisphericLight | undefined;
   const sun = () => scene.lights.find(l => l instanceof DirectionalLight) as DirectionalLight | undefined;
+  // Sun shadow softening follows cloud cover. The generator is looked up on use,
+  // because changing the shadow quality in the settings replaces it.
+  const shadowLight = shadowGen?.getLight() ?? null;
+  const currentShadowGenerator = (light: { getShadowGenerator(): unknown } | null | undefined) =>
+    (light?.getShadowGenerator() ?? null) as ShadowGenerator | null;
+  let shadowClouds = -1; // unknown until the first weather update
+  let softenedGenerator: ShadowGenerator | null = null;
+  const softenShadows = (generator: ShadowGenerator | null) => {
+    softenedGenerator = generator;
+    if (!generator || shadowClouds < 0) return;
+    const darkness = shadowClouds * 0.7, normalBias = 0.02 + shadowClouds * 0.08;
+    if (generator.darkness === darkness && generator.normalBias === normalBias) return;
+    generator.darkness = darkness;
+    generator.normalBias = normalBias;
+    // The sun shadow map only renders on demand; the bias is baked into it.
+    generator.getShadowMap()?.resetRefreshCounter();
+  };
   const strike = () => {
     bolt?.dispose(); bolt = null;
     const b = bounds();
@@ -306,6 +331,10 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
   let snowActive = false;
   let rainStopTimer: ReturnType<typeof setTimeout> | null = null;
   let snowStopTimer: ReturnType<typeof setTimeout> | null = null;
+  // Per-frame scratch values (no allocation on the render path).
+  const cloudTint = new Color3();
+  const sunDirection = new Vector3();
+  let calmCloudTime = 0;
 
   const animate = () => {
     const now = performance.now();
@@ -329,25 +358,36 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     cloudShadow.setEnabled(shadowAlpha > .02);
     if (b) cloudShadow.position.set(b.x, b.groundY + .03, b.z);
     // Horizon clouds: colour follows daylight and storm darkness.
-    const tint = Color3.Lerp(new Color3(.12, .14, .2), new Color3(1, 1, 1), daylight).scale(1 - overcast * .45);
+    Color3.LerpToRef(CLOUD_NIGHT_TINT, CLOUD_DAY_TINT, daylight, cloudTint);
+    cloudTint.scaleInPlace(1 - overcast * .45);
     const visibleClouds = Math.round(skyClouds.length * Math.min(1, cloudCover * 1.25));
-    cloudMaterials.forEach(m => { m.emissiveColor.copyFrom(tint); m.alpha = Math.min(.95, .35 + cloudCover * .6); });
+    for (const m of cloudMaterials) { m.emissiveColor.copyFrom(cloudTint); m.alpha = Math.min(.95, .35 + cloudCover * .6); }
+    // Continuous drift only while the wind visibly animates the scene anyway (or in the
+    // day demo); otherwise the accumulated drift is applied every few seconds.
+    let cloudDt = dt;
+    if (!(wind.amplitude > 0 || thunder || scene.metadata?.alwaysAnimateWeather)) {
+      calmCloudTime += dt;
+      cloudDt = calmCloudTime >= CALM_CLOUD_STEP_S ? calmCloudTime : 0;
+      if (cloudDt) calmCloudTime = 0;
+    } else calmCloudTime = 0;
     for (const cloud of skyClouds) {
       const on = cloud.order < visibleClouds / skyClouds.length;
       cloud.mesh.setEnabled(on);
       if (!on) continue;
-      cloud.angle += dt * (.004 + windSpeed * .0012);
+      cloud.angle += cloudDt * (.004 + windSpeed * .0012);
       cloud.mesh.position.set((b?.x ?? 0) + Math.cos(cloud.angle) * cloud.radius, (b?.groundY ?? 0) + cloud.height, (b?.z ?? 0) + Math.sin(cloud.angle) * cloud.radius);
       cloud.mesh.scaling.set(cloud.scale * (1 + overcast * .6), cloud.scale * (1 + overcast * .6), 1);
     }
     // Sun disc along the light direction.
     const sunLight = sun();
+    const liveGenerator = currentShadowGenerator(shadowLight ?? sunLight);
+    if (liveGenerator !== softenedGenerator) softenShadows(liveGenerator);
     const camera = scene.activeCamera;
     const sunVisible = !!sunLight && altitude > -3 && cloudCover < .9 && !!camera;
     sunDisc.setEnabled(sunVisible);
     if (sunVisible && sunLight && camera) {
-      const dir = sunLight.direction.normalizeToNew();
-      sunDisc.position.copyFrom(camera.globalPosition).subtractInPlace(dir.scale(250));
+      sunLight.direction.normalizeToRef(sunDirection);
+      sunDisc.position.copyFrom(camera.globalPosition).subtractInPlace(sunDirection.scaleInPlace(250));
       const low = 1 - Math.min(1, Math.max(0, altitude) / 25);
       sunDisc.scaling.setAll(46 + low * 18);
       sunMat.emissiveColor.set(1, 1 - low * .25, 1 - low * .55);
@@ -367,7 +407,8 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     }
     const h = hemi();
     if (h) { flashAdded = flash * 1.9; h.intensity += flashAdded; }
-    scene.metadata = { ...scene.metadata, weatherAnimating: wind.amplitude > 0 || thunder || flashStart >= 0 };
+    const animating = wind.amplitude > 0 || thunder || flashStart >= 0;
+    if ((scene.metadata?.weatherAnimating ?? false) !== animating) scene.metadata = { ...scene.metadata, weatherAnimating: animating };
   };
   // The flash is added before each frame and removed afterwards, so the sun controller stays in charge.
   const before: Observer<Scene> = scene.onBeforeRenderObservable.add(animate);
@@ -475,10 +516,8 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     }
 
     // --- Shadow softening when cloudy ---
-    if (shadowGen) {
-      shadowGen.darkness = clouds * 0.7;
-      shadowGen.normalBias = 0.02 + clouds * 0.08;
-    }
+    shadowClouds = clouds;
+    softenShadows(currentShadowGenerator(shadowLight ?? sun()));
 
     // --- Cloud cover factor ---
     // 0% cloud → 1.0, 100% cloud → 0.55; storms and heavy rain darken further.

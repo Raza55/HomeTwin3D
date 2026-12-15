@@ -750,7 +750,10 @@ export function buildMockupStates(configs: DisplayConfig[]): Record<string, HASt
 
 /* ─── Display Animation Engine ─── */
 
-const ANIM_SPEED = 0.04;
+/** Phase speed per second (0.04 per frame at 60 fps), independent of the frame rate. */
+const ANIM_SPEED_PER_SECOND = 0.04 * 60;
+/** Spin speed in radians per second (0.02 per frame at 60 fps). */
+const SPIN_PER_SECOND = 0.02 * 60;
 
 export function clearDisplayAnimation(entry: DisplayMeshEntry): void {
   if (!entry._anim) return;
@@ -774,16 +777,21 @@ export function setDisplayAnimation(
   const scene = entry.plane.getScene();
   const baseScale = entry.plane.scaling.clone();
   const baseAlpha = entry.material.alpha;
-  let t = 0;
+  const baseRotation = entry.plane.rotation.z;
+  const start = performance.now();
+  // Reused for the glow animation (no allocation per frame).
+  const glowColor = animation === 'glow' ? new BABYLON_Color3() : null;
 
   const observer = scene.onBeforeRenderObservable.add(() => {
-    t += ANIM_SPEED;
+    // Time based, so the animation looks the same at 60 fps, at the idle rate and at the floor rate.
+    const seconds = (performance.now() - start) / 1000;
+    const t = seconds * ANIM_SPEED_PER_SECOND;
     const sin = Math.sin(t);
     const abs = Math.abs(sin);
 
     switch (animation) {
       case 'spin':
-        entry.plane.rotation.z += 0.02;
+        entry.plane.rotation.z = baseRotation + (seconds * SPIN_PER_SECOND) % (Math.PI * 2);
         break;
       case 'pulse': {
         const s = 1 + 0.08 * sin;
@@ -792,11 +800,8 @@ export function setDisplayAnimation(
       }
       case 'glow':
         entry.material.alpha = baseAlpha * (0.5 + 0.5 * abs);
-        entry.material.emissiveColor = new BABYLON_Color3(
-          0.15 + 0.35 * abs,
-          0.15 + 0.35 * abs,
-          0.15 + 0.35 * abs,
-        );
+        glowColor!.set(0.15 + 0.35 * abs, 0.15 + 0.35 * abs, 0.15 + 0.35 * abs);
+        entry.material.emissiveColor = glowColor!;
         break;
       case 'bounce': {
         const offset = 0.03 * sin;
@@ -810,7 +815,7 @@ export function setDisplayAnimation(
     }
   });
 
-  entry._anim = { type: animation, observer, t, baseScale, baseAlpha };
+  entry._anim = { type: animation, observer, t: 0, baseScale, baseAlpha };
 }
 
 /**

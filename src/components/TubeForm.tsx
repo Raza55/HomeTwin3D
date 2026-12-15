@@ -6,6 +6,7 @@ import LucideIcon from './LucideIcon';
 import { FormPanel, AccordionSection } from './FormPanel';
 import EntityPicker, { type HAEntityOption } from './EntityPicker';
 import { useTranslation } from '../contexts/LanguageContext';
+import { NumberDraftInput } from './EditorSliderControls';
 
 export interface TubePreviewInfo {
   config: TubeConfig;
@@ -267,13 +268,12 @@ export default function TubeForm({
                   value={value}
                   onChange={(e) => set(parseFloat(e.target.value))}
                 />
-                <input
-                  type="number"
+                <NumberDraftInput
                   className="pos-num"
                   step={step}
                   min={min}
                   value={value}
-                  onChange={(e) => set(parseFloat(e.target.value) || min)}
+                  onValueChange={(v) => set(v)}
                 />
               </div>
             </div>
@@ -318,13 +318,12 @@ export default function TubeForm({
                   value={value}
                   onChange={(e) => set(parseFloat(e.target.value))}
                 />
-                <input
-                  type="number"
+                <NumberDraftInput
                   className="pos-num"
                   step={step}
                   min={min}
                   value={value}
-                  onChange={(e) => set(parseFloat(e.target.value) || 0)}
+                  onValueChange={(v) => set(v)}
                 />
               </div>
             </div>
@@ -353,12 +352,11 @@ export default function TubeForm({
                 value={position[axis]}
                 onChange={(e) => handlePosChange(axis, parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 value={position[axis]}
-                onChange={(e) => handlePosChange(axis, parseFloat(e.target.value) || 0)}
+                onValueChange={(v) => handlePosChange(axis, v)}
               />
             </div>
           );

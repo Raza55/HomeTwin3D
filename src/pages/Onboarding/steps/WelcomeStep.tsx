@@ -51,6 +51,8 @@ export default function WelcomeStep({ onConnect, onSimulation, onImport }: Props
           ref={fileRef}
           type="file"
           accept=".zip"
+          tabIndex={-1}
+          aria-hidden="true"
           className="onboarding-hidden-input"
           onChange={(e) => {
             const file = e.target.files?.[0];

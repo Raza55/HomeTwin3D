@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ShoppingCart, CalendarDays, House, Box, ArrowUpRight, RefreshCw, WifiOff, Settings2, Lightbulb, DoorOpen, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -9,7 +9,9 @@ import { loadStartPage, type StartPage } from '../../services/startPage';
 import { useMobileConnection } from './useMobileConnection';
 import './MobileHome.css';
 
-const CalendarView = lazy(() => import('../Calendar/CalendarView'));
+// Memoised: its only prop is a stable callback, so HA events on this page do not re-render it.
+const CalendarView = lazy(() => import('../Calendar/CalendarView').then(m => ({ default: memo(m.default) })));
+const NO_STATES = {};
 const HomeWarnings = lazy(() => import('../HomeWarnings'));
 
 export default function MobileHome() {
@@ -27,18 +29,27 @@ export default function MobileHome() {
   const [start, setStart] = useState(loadStartPage);
   const [storageError, setStorageError] = useState(false);
   const [localCount, setLocalCount] = useState(() => readItems('shopping.items.local').filter(i => i.status === 'needs_action').length);
+  const [selected, setSelected] = useState(() => readStored<unknown>('shopping.selected', 'local'));
   useEffect(() => {
-    const update = () => { setNow(new Date()); setLocalCount(readItems('shopping.items.local').filter(i => i.status === 'needs_action').length); };
+    const update = () => {
+      setNow(new Date()); setLocalCount(readItems('shopping.items.local').filter(i => i.status === 'needs_action').length);
+      setSelected(readStored<unknown>('shopping.selected', 'local'));
+    };
     const timer = setInterval(update, 60000);
     window.addEventListener('focus', update); window.addEventListener('storage', update);
     return () => { clearInterval(timer); window.removeEventListener('focus', update); window.removeEventListener('storage', update); };
   }, []);
   const live = ready && status === 'connected';
-  const values = Object.values(states);
-  const warnings = live ? homeWarnings(states) : [];
-  const lights = values.filter(s => s.entity_id.startsWith('light.') && s.state === 'on').length;
-  const contacts = values.filter(s => s.entity_id.startsWith('binary_sensor.') && ['window', 'door', 'opening'].includes(String(s.attributes.device_class)) && s.state === 'on').length;
-  const selected = readStored<unknown>('shopping.selected', 'local');
+  // states is a new object only when the connection publishes (at most once per second).
+  const warnings = useMemo(() => live ? homeWarnings(states) : [], [live, states]);
+  const { lights, contacts } = useMemo(() => {
+    const values = Object.values(states);
+    return {
+      lights: values.filter(s => s.entity_id.startsWith('light.') && s.state === 'on').length,
+      contacts: values.filter(s => s.entity_id.startsWith('binary_sensor.') && ['window', 'door', 'opening'].includes(String(s.attributes.device_class)) && s.state === 'on').length,
+    };
+  }, [states]);
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long' }), [language]);
   const shoppingLocal = selected === 'local';
   const remoteCount = typeof selected === 'string' ? Number(states[selected]?.state) : NaN;
   const count = shoppingLocal ? localCount : live && Number.isFinite(remoteCount) && remoteCount >= 0 ? remoteCount : undefined;
@@ -53,7 +64,7 @@ export default function MobileHome() {
         <div className="mobile-brand"><House size={22} aria-hidden="true" /><span>HOMETWIN3D</span></div>
         <span className={`mobile-connection-dot${live ? ' live' : ''}`} aria-label={statusText} />
       </header>
-      <p className="mobile-home-date">{new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long' }).format(now)}</p>
+      <p className="mobile-home-date">{dateFormat.format(now)}</p>
       <h1>{txt('Dein Zuhause.', 'Your home.')}<br /><span>{txt('Alles griffbereit.', 'Always within reach.')}</span></h1>
       <div className="mobile-home-connection" role="status">
         {live ? <ShieldCheck size={18} /> : <WifiOff size={18} />}
@@ -116,6 +127,6 @@ export default function MobileHome() {
         <button autoFocus onClick={close}>{txt('Zur Startseite', 'Back to start')}</button>
       </section>}
     </Suspense>}
-    {warningsOpen && <Suspense fallback={<div className="mobile-home-loading" role="status">…</div>}><HomeWarnings states={live ? states : {}} connection={live ? 'connected' : status === 'connected' ? 'connecting' : status} onClose={close} /></Suspense>}
+    {warningsOpen && <Suspense fallback={<div className="mobile-home-loading" role="status">…</div>}><HomeWarnings states={live ? states : NO_STATES} connection={live ? 'connected' : status === 'connected' ? 'connecting' : status} onClose={close} /></Suspense>}
   </main>;
 }

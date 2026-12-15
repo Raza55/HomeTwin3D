@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import type { TourStep } from './tourSteps';
 import { useTranslation } from '../../contexts/LanguageContext';
 import './GuidedTour.css';
@@ -25,6 +25,8 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
   const [keyFulfilled, setKeyFulfilled] = useState(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
   const handleNextRef = useRef<() => void>(() => {});
 
   const step = steps[current];
@@ -147,6 +149,9 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
 
       if (e.key === 'Escape') { onComplete(); return; }
 
+      // A focused tour button handles Enter and Space itself; do not advance twice.
+      if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement | null)?.closest?.('.tour-tooltip button')) return;
+
       // For interactive/passthrough steps, only allow Next via button (not keyboard)
       // unless the action requirement is fulfilled
       if ((isInteractive || isPassthrough) && needsAction && !keyFulfilled) return;
@@ -168,10 +173,14 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
     }
 
     const gap = 16;
-    const tooltipW = 320;
-    const tooltipH = 180;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    // Same width as the CSS (340px, at most the viewport minus 16px); the height
+    // comes from the last render, so long texts do not run off the bottom.
+    const tooltipW = Math.min(340, vw - 16);
+    const tooltipH = Math.min(tooltipRef.current?.offsetHeight || 180, vh - 16);
+    const clampTop = (top: number) => Math.max(8, Math.min(top, vh - tooltipH - 8));
+    const clampLeft = (left: number) => Math.max(8, Math.min(left, vw - tooltipW - 8));
 
     const spaceBelow = vh - (targetRect.top + targetRect.height);
     const spaceAbove = targetRect.top;
@@ -180,8 +189,8 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
     if (spaceBelow > tooltipH + gap) {
       return {
         style: {
-          top: targetRect.top + targetRect.height + gap,
-          left: Math.max(8, Math.min(targetRect.left, vw - tooltipW - 8)),
+          top: clampTop(targetRect.top + targetRect.height + gap),
+          left: clampLeft(targetRect.left),
         },
         arrow: 'arrow-top',
       };
@@ -189,8 +198,8 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
     if (spaceAbove > tooltipH + gap) {
       return {
         style: {
-          top: targetRect.top - tooltipH - gap,
-          left: Math.max(8, Math.min(targetRect.left, vw - tooltipW - 8)),
+          top: clampTop(targetRect.top - tooltipH - gap),
+          left: clampLeft(targetRect.left),
         },
         arrow: 'arrow-bottom',
       };
@@ -198,16 +207,16 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
     if (spaceRight > tooltipW + gap) {
       return {
         style: {
-          top: Math.max(8, targetRect.top),
-          left: targetRect.left + targetRect.width + gap,
+          top: clampTop(targetRect.top),
+          left: clampLeft(targetRect.left + targetRect.width + gap),
         },
         arrow: 'arrow-left',
       };
     }
     return {
       style: {
-        top: Math.max(8, targetRect.top),
-        left: Math.max(8, targetRect.left - tooltipW - gap),
+        top: clampTop(targetRect.top),
+        left: clampLeft(targetRect.left - tooltipW - gap),
       },
       arrow: 'arrow-right',
     };
@@ -219,6 +228,19 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
 
   // For interactive steps with waitForKey/waitForEvent/waitForCustomEvent, disable Next until fulfilled
   const nextDisabled = allowsInteraction && needsAction && !keyFulfilled;
+
+  // Move focus into the tooltip on every step: the primary button when it can be
+  // used, otherwise the tooltip itself (a step waiting for a key must not have
+  // that key land on a button).
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const target = !needsKey && !nextDisabled && primaryRef.current ? primaryRef.current : tooltipRef.current;
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only when the step changes; later state updates must not steal focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
 
   return (
     <div className={`tour-overlay${allowsInteraction ? ' interactive' : ''}${isPassthrough ? ' passthrough' : ''}`}>
@@ -246,8 +268,12 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
         ref={tooltipRef}
         className={`tour-tooltip ${arrow}${isCentered ? ' centered' : ''}`}
         style={isCentered ? {} : tooltipStyle}
+        role="dialog"
+        aria-modal={allowsInteraction ? undefined : true}
+        aria-labelledby={titleId}
+        tabIndex={-1}
       >
-        <div className="tour-tooltip-title">{t(step.title)}</div>
+        <div className="tour-tooltip-title" id={titleId}>{t(step.title)}</div>
         <div
           className="tour-tooltip-body"
           dangerouslySetInnerHTML={{ __html: t(step.body) }}
@@ -276,6 +302,7 @@ export default function GuidedTour({ steps: allSteps, onComplete }: Props) {
             )}
             {!autoAdvance && (
               <button
+                ref={primaryRef}
                 className={`tour-tooltip-btn primary${nextDisabled ? ' disabled' : ''}`}
                 onClick={nextDisabled ? undefined : handleNext}
               >

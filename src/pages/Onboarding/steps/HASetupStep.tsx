@@ -40,7 +40,9 @@ export async function testHA(url: string, port: number, token: string): Promise<
 export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
   const t = useTranslation();
   const [url, setUrl] = useState(initialHA?.url ?? '');
-  const [port, setPort] = useState(initialHA?.port ?? 8123);
+  // Kept as text so the field can be cleared and retyped; 8123 applies when empty.
+  const [port, setPort] = useState(String(initialHA?.port ?? 8123));
+  const portNumber = Number(port) || 8123;
   const [token, setToken] = useState(initialHA?.token ?? '');
   const [status, setStatus] = useState<'idle' | 'testing' | 'success' | 'error'>(initialHA?.error ? 'error' : 'idle');
   const [errorMsg, setErrorMsg] = useState(initialHA?.error ?? '');
@@ -51,7 +53,7 @@ export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
     setStatus('testing');
     setErrorMsg('');
     try {
-      const result = await testHA(url, port, token);
+      const result = await testHA(url, portNumber, token);
       if (result.success) {
         setStatus('success');
       } else {
@@ -68,7 +70,7 @@ export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
     if (!url || !token) return;
     setSaving(true);
     try {
-      updateSettings('connection', { haSettings: { url, port, token } });
+      updateSettings('connection', { haSettings: { url, port: portNumber, token } });
       onComplete();
     } catch {
       setStatus('error');
@@ -113,8 +115,9 @@ export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
 
       <div className="onboarding-row">
         <div className="onboarding-field" style={{ flex: 3 }}>
-          <label className="onboarding-label">{t('onboarding.ipUrl')}</label>
+          <label className="onboarding-label" htmlFor="onb-ha-url">{t('onboarding.ipUrl')}</label>
           <input
+            id="onb-ha-url"
             className="onboarding-input"
             type="text"
             placeholder="192.168.1.xxx"
@@ -123,21 +126,27 @@ export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
           />
         </div>
         <div className="onboarding-field" style={{ flex: 1 }}>
-          <label className="onboarding-label">{t('settings.port')}</label>
+          <label className="onboarding-label" htmlFor="onb-ha-port">{t('settings.port')}</label>
           <input
+            id="onb-ha-port"
             className="onboarding-input"
-            type="number"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            placeholder="8123"
             value={port}
-            onChange={(e) => { setPort(parseInt(e.target.value) || 8123); setStatus('idle'); }}
+            onChange={(e) => { setPort(e.target.value.replace(/\D/g, '').slice(0, 5)); setStatus('idle'); }}
           />
         </div>
       </div>
 
       <div className="onboarding-field">
-        <label className="onboarding-label">{t('onboarding.longLivedToken')}</label>
+        <label className="onboarding-label" htmlFor="onb-ha-token">{t('onboarding.longLivedToken')}</label>
         <input
+          id="onb-ha-token"
           className="onboarding-input"
           type="password"
+          autoComplete="off"
           placeholder="eyJhbGci..."
           value={token}
           onChange={(e) => { setToken(e.target.value); setStatus('idle'); }}

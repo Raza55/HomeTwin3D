@@ -123,6 +123,39 @@ export default function HUD({
   const sunLiveModeRef = useRef(sunLiveMode);
   sunLiveModeRef.current = sunLiveMode;
 
+  // Side panels (energy view) start below the view toolbar. Its height grows on
+  // touch screens and when the row wraps, so publish its real bottom edge.
+  const topRowRef = useRef<HTMLDivElement>(null);
+  const hasViewControls = !!viewControls;
+  useEffect(() => {
+    const row = topRowRef.current;
+    if (!row || !hasViewControls) return;
+    const root = document.documentElement;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const bar = row.querySelector('.dashboard-render-toggle') ?? row;
+      const hostTop = row.closest('.hud')?.getBoundingClientRect().top ?? 0;
+      const bottom = Math.round(bar.getBoundingClientRect().bottom - hostTop);
+      if (bottom > 0) root.style.setProperty('--hud-tools-bottom', `${bottom}px`);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    resize?.observe(row);
+    // Kiosk and compact classes move the row without resizing it.
+    const classes = new MutationObserver(schedule);
+    classes.observe(root, { attributes: true, attributeFilter: ['class', 'data-ui-compact'] });
+    window.addEventListener('resize', schedule);
+    measure();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      resize?.disconnect();
+      classes.disconnect();
+      window.removeEventListener('resize', schedule);
+      root.style.removeProperty('--hud-tools-bottom');
+    };
+  }, [hasViewControls, hudVisible]);
+
   // Clock update
   useEffect(() => {
     function tick() {
@@ -241,7 +274,7 @@ export default function HUD({
       </>}
 
       <div className={`hud-top-controls${hudVisible ? '' : ' hud-top-controls-minimal'}`}>
-        <div className="hud-top-row">
+        <div className="hud-top-row" ref={topRowRef}>
           {hudVisible && <div className="time-display">
             <div className="hud-status-lines">
               <div className="hud-status-line" title={sunStatus.title} aria-label={sunStatus.title}>

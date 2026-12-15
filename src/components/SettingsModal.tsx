@@ -223,6 +223,9 @@ export default function SettingsModal({
   const scaleReloadSeenRef = useRef(false);
   const [homeViewReset, setHomeViewReset] = useState<'idle' | 'done'>('idle');
   const bodyRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  /** Where focus goes after a section change: the back button or the nav item just left. */
+  const sectionFocusRef = useRef<{ back: true } | { nav: Section } | null>(null);
 
   // Appearance state
   const [bgColor, setBgColor] = useState(() => getSettings().appearance.bgColor);
@@ -268,6 +271,71 @@ export default function SettingsModal({
 
   // Each page starts at the top.
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [section]);
+
+  // Focus moves into the dialog when it opens and back to the opener (the HUD
+  // gear) when it closes.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => {
+      const modal = modalRef.current;
+      if (modal && !modal.contains(document.activeElement)) modal.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  // The body is keyed by section, so the pressed button disappears: keep focus in place.
+  useEffect(() => {
+    const intent = sectionFocusRef.current;
+    sectionFocusRef.current = null;
+    if (!intent) return;
+    const modal = modalRef.current;
+    const target = 'back' in intent
+      ? modal?.querySelector<HTMLElement>('[data-settings-back]')
+      : modal?.querySelector<HTMLElement>(`[data-settings-section="${intent.nav}"]`);
+    target?.focus({ preventScroll: true });
+  }, [section]);
+
+  const openSection = useCallback((key: Section) => {
+    sectionFocusRef.current = { back: true };
+    setSection(key);
+  }, []);
+  const backToMain = useCallback(() => {
+    sectionFocusRef.current = { nav: section };
+    setSection('main');
+  }, [section]);
+
+  // Escape closes from any field (the board's own shortcut handler skips inputs);
+  // Tab stays inside the dialog.
+  const handleModalKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const modal = modalRef.current;
+    if (!modal) return;
+    if (e.key === 'Escape') {
+      const target = e.target as HTMLElement;
+      if (e.defaultPrevented || target.getAttribute('aria-expanded') === 'true') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = [...modal.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter(el => el.getClientRects().length > 0);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === modal)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !modal.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, [onClose]);
 
   useEffect(() => {
     if (modelReplaceStatus === 'applying' || modelReplaceStatus === 'restoring') {
@@ -462,10 +530,10 @@ export default function SettingsModal({
 
   return (
     <div className="settings-backdrop" onClick={handleBackdropClick}>
-      <div className="settings-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="settings-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={modalRef} tabIndex={-1} onKeyDown={handleModalKeyDown}>
         <div className="settings-header">
           {section !== 'main' && (
-            <button type="button" className="settings-icon-btn" onClick={() => setSection('main')} aria-label={t('common.back')}>
+            <button type="button" className="settings-icon-btn" onClick={backToMain} aria-label={t('common.back')} data-settings-back>
               <ChevronLeft size={20} />
             </button>
           )}
@@ -480,7 +548,7 @@ export default function SettingsModal({
             <div className="settings-page">
               <nav className="settings-nav">
                 {SECTIONS.map(({ key, labelKey, hintKey, icon: Icon }) => (
-                  <button key={key} type="button" className="settings-nav-item" onClick={() => setSection(key)}>
+                  <button key={key} type="button" className="settings-nav-item" onClick={() => openSection(key)} data-settings-section={key}>
                     <span className="settings-nav-icon"><Icon size={18} strokeWidth={1.6} /></span>
                     <span className="settings-nav-text">
                       <span className="settings-nav-label">{t(labelKey)}</span>

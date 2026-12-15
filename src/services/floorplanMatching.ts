@@ -23,12 +23,26 @@ const stop = new Set(['light', 'cover', 'sensor', 'switch', 'media', 'player', '
 export function isDoorContact(entity: MatchEntity): boolean {
   return entity.entity_id.startsWith('binary_sensor.') && (!entity.deviceClass || ['door', 'window', 'opening', 'garage_door'].includes(entity.deviceClass));
 }
-export function matchTokens(value: string): string[] {
+function computeTokens(value: string): string[] {
   const s = normalize(value).replace(/(kuechen|schlafzimmer|wohnzimmer|kinderzimmer|badezimmer|esstisch|bett|flur|spiegel|decke|rollo|spot|stripe|leiste|lampe|licht|links|rechts|oben|unten)/g, ' $1 ');
   return [...new Set(s.split(/[^a-z0-9]+/).filter(Boolean).map(t => aliases[t] ?? t).filter(t => !stop.has(t) && !/^\d{3,}$/.test(t)))];
 }
-function similarity(a: string, b: string): number {
-  const aa = matchTokens(a), bb = new Set(matchTokens(b));
+// Tokenising runs several regex passes; the matching loop scores objects x entities, so cache by input text.
+const tokenMemo = new Map<string, { list: readonly string[]; set: ReadonlySet<string> }>();
+function cachedTokens(value: string): { list: readonly string[]; set: ReadonlySet<string> } {
+  let hit = tokenMemo.get(value);
+  if (!hit) {
+    if (tokenMemo.size > 5000) tokenMemo.clear();
+    const list = computeTokens(value);
+    hit = { list, set: new Set(list) };
+    tokenMemo.set(value, hit);
+  }
+  return hit;
+}
+export function matchTokens(value: string): string[] {
+  return [...cachedTokens(value).list];
+}
+function similarityTokens(aa: readonly string[], bb: ReadonlySet<string>): number {
   return aa.length && bb.size ? aa.filter(t => bb.has(t)).length / Math.max(aa.length, bb.size) : 0;
 }
 function contains(room: RoomConfig, o: FloorplanObject): boolean {
@@ -51,7 +65,8 @@ export function suggestFloorplanMatches(objects: FloorplanObject[], entities: Ma
   const byId = new Map(entities.map(e => [e.entity_id, e]));
   const result = new Map<string, MatchProposal[]>();
   for (const o of objects.filter(o => !o.entityId)) {
-    const tokens = matchTokens(o.label);
+    const tokens = cachedTokens(o.label).list;
+    const roomTokens = o.room ? cachedTokens(o.room).list : [];
     const zones = rooms.filter(r => contains(r, o));
     const spatialAreas = new Set(zones.flatMap(r => r.haAreaIds));
     // A nearby assigned fixture is weak evidence only; walls and multi-use rooms can intervene.
@@ -63,8 +78,9 @@ export function suggestFloorplanMatches(objects: FloorplanObject[], entities: Ma
       const reasons: string[] = [];
       // Friendly names are authoritative for numbering (HA entity IDs often have stale numbers).
       const name = entity.friendly_name || entity.entity_id.split('.')[1];
-      const other = matchTokens(name);
-      const nameScore = Math.max(similarity(o.label, name), similarity(o.label, entity.deviceName ?? '') * .8);
+      const nameTokens = cachedTokens(name);
+      const other = nameTokens.list;
+      const nameScore = Math.max(similarityTokens(tokens, nameTokens.set), similarityTokens(tokens, cachedTokens(entity.deviceName ?? '').set) * .8);
       let score = Math.round(nameScore * 65);
       if (nameScore) reasons.push(`Name: ${Math.round(nameScore*100)} % Übereinstimmung`);
       if (o.appliance) {
@@ -82,7 +98,7 @@ export function suggestFloorplanMatches(objects: FloorplanObject[], entities: Ma
       if (o.haAreaId && entity.areaId) {
         if (o.haAreaId === entity.areaId) { score += 30; reasons.push('Bestätigter HA-Raum'); }
         else { score -= 55; conflict = true; reasons.push('Anderer HA-Raum'); }
-      } else if (entity.areaName && o.room && similarity(o.room, entity.areaName) >= .5) { score += 25; reasons.push(`Raum: ${entity.areaName}`); }
+      } else if (entity.areaName && o.room && similarityTokens(roomTokens, cachedTokens(entity.areaName).set) >= .5) { score += 25; reasons.push(`Raum: ${entity.areaName}`); }
       if (entity.areaId && spatialAreas.has(entity.areaId)) { score += 20; reasons.push('Position liegt in zugeordneter Raumfläche'); }
       else if (entity.areaId && nearestArea === entity.areaId) { score += 8; reasons.push('Nähe zu bestätigtem Objekt desselben Planraums'); }
       if (!reasons.length) reasons.push('Nur gleicher Gerätetyp – keine eindeutige Zuordnung');

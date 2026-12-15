@@ -24,6 +24,10 @@
 
 .cal-overlay button { font: inherit; color: inherit; cursor: pointer; }
 .cal-overlay input, .cal-overlay textarea, .cal-overlay select { font: inherit; color: var(--text); -webkit-user-select: text; user-select: text; }
+/* iOS Safari zooms into fields under 16 px on focus (pinch zoom stays allowed) */
+@media (any-pointer: coarse) {
+  .cal-overlay input, .cal-overlay textarea, .cal-overlay select { font-size: 16px; }
+}
 
 /* ── Header ── */
 .cal-header {
@@ -146,6 +150,12 @@
 @container (max-width: 120px) {
   .cal-chip-time { display: none; }
 }
+/* Phone month grid (CalendarView renders these below 600 px): one thin colour bar per
+   event; the cell itself is the tap target and the day list below names the events */
+.cal-day-events.compact { gap: 2px; min-height: 0; pointer-events: none; }
+.cal-chip-bar { display: block; flex: none; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--event-color) 70%, transparent); }
+.cal-chip-bar.all-day, .cal-chip-bar.exam { background: var(--event-color); }
+.cal-more-count { font-size: 11px; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }
 
 /* ── Day agenda ── */
 .cal-agenda {
@@ -596,7 +606,7 @@
   .cal-today-tag { font-size: 9px; letter-spacing: 0; }
   .cal-day .cal-today-tag { display: none; }
   .cal-day-num { font-size: 15px; }
-  .cal-more { font-size: 9px !important; padding: 0 1px; }
+  .cal-more { font-size: 11px !important; padding: 0 1px; }
   .cal-day-events .cal-person-badge, .cal-day-events .cal-grade-badge { display: none; }
   .cal-agenda { padding: 12px; }
   .cal-picture-banner.large { height: 130px; }

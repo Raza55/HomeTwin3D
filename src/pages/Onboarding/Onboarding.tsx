@@ -1,5 +1,5 @@
 // Modified for HomeTwin3D: project repository link. See ORIGIN.md.
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sun, Moon, Github } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -80,10 +80,35 @@ export default function Onboarding() {
   const [hasLocation, setHasLocation] = useState(false);
   const [importedHA, setImportedHA] = useState<{ url: string; port: number; token: string; error?: string } | null>(null);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
+  // A browser bounced back here (model missing) keeps its stored connection.
+  const [storedHA] = useState(() => {
+    const ha = getSetting('connection').haSettings;
+    return ha.url && ha.token ? { url: ha.url, port: ha.port, token: ha.token } : undefined;
+  });
+  const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const firstStepRef = useRef(true);
 
   const goTo = useCallback((step: number) => {
     setCurrentStep(step);
   }, []);
+
+  // Connection already stored but no model: continue at the model step instead of
+  // asking for the token again. Shared installations keep their HA step.
+  useEffect(() => {
+    if (sharedJoined || !storedHA) return;
+    let cancelled = false;
+    getModelBlob().then(blob => {
+      if (!cancelled && !blob) setCurrentStep(step => step === 0 ? 3 : step);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [sharedJoined, storedHA]);
+
+  // Move keyboard and screen reader focus to the step that slid in.
+  useEffect(() => {
+    if (firstStepRef.current) { firstStepRef.current = false; return; }
+    const frame = requestAnimationFrame(() => slideRefs.current[currentStep]?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [currentStep]);
 
   const handleConnect = useCallback(() => {
     setDemoMode(false);
@@ -196,6 +221,20 @@ export default function Onboarding() {
     return 'onboarding-slide right';
   };
 
+  // Off screen slides stay mounted for the slide animation, but must not take
+  // focus or be read out (inert: same pattern as the mobile start page).
+  const renderSlide = (index: number, children: ReactNode) => (
+    <div
+      className={slideClass(index)}
+      ref={el => { slideRefs.current[index] = el; }}
+      tabIndex={-1}
+      aria-hidden={index !== currentStep}
+      {...{ inert: index !== currentStep ? '' : undefined }}
+    >
+      {children}
+    </div>
+  );
+
   // Steps where Back/Skip should not appear
   const isReportStep = currentStep === 1;
   const showNav = currentStep > 0 && currentStep < STEP_LABELS.length - 1 && !isReportStep;
@@ -229,12 +268,12 @@ export default function Onboarding() {
       </button>
 
       <div className="onboarding-steps">
-        <div className={slideClass(0)}>
+        {renderSlide(0,
           <WelcomeStep onConnect={handleConnect} onSimulation={handleSimulation} onImport={handleImport} />
-        </div>
+        )}
 
-        <div className={slideClass(1)}>
-          {importReport && (
+        {renderSlide(1,
+          importReport && (
             <ImportReportStep
               hasModel={importReport.hasModel}
               modelSize={importReport.modelSize}
@@ -250,35 +289,31 @@ export default function Onboarding() {
               settingsCount={importReport.settingsCount}
               onContinue={handleImportReportContinue}
             />
-          )}
-        </div>
+          )
+        )}
 
-        <div className={slideClass(2)}>
-          {/* Remount after an import so the form picks up the restored URL/port. */}
+        {renderSlide(2,
+          /* Remount after an import so the form picks up the restored URL/port. */
           <HASetupStep
             key={importedHA ? `${importedHA.url}:${importedHA.port}` : 'empty'}
             onComplete={handleHAComplete}
-            initialHA={importedHA ?? undefined}
+            initialHA={importedHA ?? storedHA}
             notice={sharedJoined && !importReport ? t('onboarding.sharedJoinedNotice') : undefined}
           />
-        </div>
+        )}
 
-        <div className={slideClass(3)}>
-          <ModelUploadStep onComplete={handleModelComplete} />
-        </div>
+        {renderSlide(3, <ModelUploadStep onComplete={handleModelComplete} />)}
 
-        <div className={slideClass(4)}>
-          <LocationStep onComplete={handleLocationComplete} />
-        </div>
+        {renderSlide(4, <LocationStep onComplete={handleLocationComplete} />)}
 
-        <div className={slideClass(5)}>
+        {renderSlide(5,
           <CompletionStep
             demoMode={false}
             hasModel={hasModel}
             hasLocation={hasLocation}
             onEnter={handleEnterDashboard}
           />
-        </div>
+        )}
       </div>
 
       <div className="onboarding-nav">

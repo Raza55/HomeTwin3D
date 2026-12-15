@@ -45,6 +45,7 @@ const TYPE_ACTION: Record<SmartDeviceType, SmartDeviceAction> = {
 const TYPES: SmartDeviceType[] = ['coffeeMaker', 'fan', 'vacuum', 'airPurifier', 'humidifier', 'speaker', 'camera', 'generic'];
 const GROUPS: SmartDeviceGroup[] = ['kitchen', 'climate', 'cleaning', 'security', 'entertainment', 'other'];
 const ACTIONS: SmartDeviceAction[] = ['toggle', 'start', 'returnHome', 'press', 'none'];
+const DEVICE_ENTITY_DOMAINS = ['switch', 'fan', 'vacuum', 'media_player', 'button'];
 
 const SmartDeviceForm = forwardRef<SmartDeviceFormHandle, Props>(function SmartDeviceForm({
   open, editDevice, position, onPositionChange, onSave, onClose, onEnterPlacingMode,
@@ -101,7 +102,7 @@ const SmartDeviceForm = forwardRef<SmartDeviceFormHandle, Props>(function SmartD
       <AccordionSection title={t('form.identity')} defaultOpen>
         <div className="field-group">
           <label className="field-label">{t('form.entityId')}</label>
-          <EntityPicker value={entityId} onChange={setEntityId} onSelect={(entity) => { if (!label && entity.friendly_name) setLabel(entity.friendly_name); }} placeholder="switch.coffee_machine" entities={haEntities} className="field-input" />
+          <EntityPicker value={entityId} onChange={setEntityId} onSelect={(entity) => { if (!label && entity.friendly_name) setLabel(entity.friendly_name); }} placeholder="switch.coffee_machine" entities={haEntities} domains={DEVICE_ENTITY_DOMAINS} className="field-input" />
         </div>
         <div className="field-group"><label className="field-label">{t('form.label')}</label><input className="field-input" value={label} onChange={(event) => setLabel(event.target.value)} /></div>
       </AccordionSection>

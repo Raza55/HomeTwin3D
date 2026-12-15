@@ -45,6 +45,8 @@ export type RecurrenceScope = 'this' | 'future' | 'all';
 
 // CalendarEntityFeature: CREATE_EVENT = 1, DELETE_EVENT = 2, UPDATE_EVENT = 4
 const CREATE = 1, DELETE = 2, UPDATE = 4;
+/** A calendar without a first push after this long (while connected) is reported as failing. */
+export const CALENDAR_SUBSCRIBE_TIMEOUT_MS = 20000;
 
 interface RawEvent {
   start: string; end: string; summary: string; description?: string | null; location?: string | null;
@@ -85,8 +87,11 @@ function toHaEvent(draft: EventDraft): Record<string, unknown> {
 export interface CalendarBackend {
   readonly live: boolean;
   calendars(): Promise<CalendarInfo[]>;
-  /** Pushes the events of the range now and after every change; returns the unsubscribe function. */
-  subscribe(calendar: string, start: Date, end: Date, onEvents: (events: CalEvent[]) => void): () => void;
+  /**
+   * Pushes the events of the range now and after every change; returns the unsubscribe function.
+   * onError reports a calendar that answers without events (failed integration, removed entity).
+   */
+  subscribe(calendar: string, start: Date, end: Date, onEvents: (events: CalEvent[]) => void, onError?: (reason: string) => void): () => void;
   create(calendar: string, draft: EventDraft): Promise<void>;
   update(event: CalEvent, draft: EventDraft, scope?: RecurrenceScope): Promise<void>;
   remove(event: CalEvent, scope?: RecurrenceScope): Promise<void>;
@@ -128,14 +133,33 @@ function liveBackend(conn: HALike & { subscribe: NonNullable<HALike['subscribe']
         })
         .sort((a, b) => Number(b.canCreate) - Number(a.canCreate) || a.name.localeCompare(b.name));
     },
-    subscribe(calendar, start, end, onEvents) {
-      return conn.subscribe(
+    subscribe(calendar, start, end, onEvents, onError) {
+      // A failed subscription arrives here without any push (the connection drops its error
+      // result), so a calendar that stays silent
+      // while the connection is up counts as failed (the last good events stay visible)
+      let received = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const watch = () => {
+        timer = setTimeout(() => {
+          if (received) return;
+          if (conn.isConnected) onError?.('timeout');
+          else watch();
+        }, CALENDAR_SUBSCRIBE_TIMEOUT_MS);
+      };
+      if (onError) watch();
+      const unsubscribe = conn.subscribe(
         { type: 'calendar/event/subscribe', entity_id: calendar, start: isoLocal(start), end: isoLocal(end) },
         (event) => {
           const events = (event as { events?: RawEvent[] | null })?.events;
-          if (Array.isArray(events)) onEvents(events.map(raw => fromRaw(calendar, raw)));
+          if (Array.isArray(events)) {
+            received = true;
+            onEvents(events.map(raw => fromRaw(calendar, raw)));
+          } else {
+            onError?.('no events');
+          }
         },
       );
+      return () => { clearTimeout(timer); unsubscribe(); };
     },
     async create(calendar, draft) {
       await conn.request({ type: 'calendar/event/create', entity_id: calendar, event: toHaEvent(draft) });

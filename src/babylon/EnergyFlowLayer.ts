@@ -220,7 +220,8 @@ export class EnergyFlowLayer {
         const pulse = 1 + .08 * Math.sin(time * (2 + 4 * flow.share) + flow.length);
         flow.halo.scaling.setAll(3 * pulse);
       }
-      scene.metadata = { ...scene.metadata, energyAnimating: moving };
+      // Rewrite the metadata only when the flag changes (no object spread per frame).
+      if ((scene.metadata?.energyAnimating ?? false) !== moving) scene.metadata = { ...scene.metadata, energyAnimating: moving };
     });
   }
 

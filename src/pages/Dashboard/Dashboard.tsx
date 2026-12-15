@@ -47,12 +47,11 @@ import { Tools } from '@babylonjs/core/Misc/tools.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import { createParkEnvironment } from '../../babylon/ParkEnvironment';
 import { findFrontFacade } from '../../babylon/SiteLayout';
-import { CAMERA_CONTROL_SENSITIVITY, createScene, createSceneAsync, prefersWebGPU, setupSunShadows, sunShadowFilteringQuality, type SceneContext } from '../../babylon/SceneManager';
+import { CAMERA_CONTROL_SENSITIVITY, createScene, createSceneAsync, prefersWebGPU, setupSunShadows, type SceneContext } from '../../babylon/SceneManager';
 import { batchStaticRendering } from '../../babylon/RenderBatch';
 import { isDisabledForDebug } from '../../babylon/DebugFlags';
 import { setupGlowOccluders } from '../../babylon/GlowOccluder';
 import { invalidateShadowsNear } from '../../babylon/ShadowRange';
-import { batchStaticSunShadows } from '../../babylon/ShadowCasterBatch';
 import { loadModel, createShadowWalls, setTexturesEnabled, setSketchAppearance } from '../../babylon/ModelLoader';
 import { disposeImportedObject, loadImportedObject, type ImportedObjectLoadResult } from '../../babylon/ImportedObjectLoader';
 import { createEdgeOutline, type EdgeOutlineControls } from '../../babylon/EdgeOutline';
@@ -81,11 +80,16 @@ import {
 } from '../../babylon/BlindMeshFactory';
 import { createSmartDeviceMesh, removeSmartDeviceMesh, updateSmartDeviceState, type SmartDeviceMeshMap } from '../../babylon/SmartDeviceMeshFactory';
 import { getConfig, updateConfig, getModelBlob, getModelObjectBlob } from '../../services/configApi';
+import { ensureSharedModel } from '../../services/sharedStore';
+import { SceneLoaderFlags } from '@babylonjs/core/Loading/sceneLoaderFlags.js';
+import ModelLoadOverlay from '../../components/ModelLoadOverlay';
 import { bindFloorplanMeshes } from '../../babylon/FloorplanBindings';
 import { applyFloorplanLightState, configureFloorplanShadows, configureFloorplanLightInfluence, createLightVariantPrewarmer, createShadowMapPrewarmer, enableClusteredFloorplanLights, individualFloorplanLights, invalidateFloorplanShadows, prewarmFloorplanShadowShaders } from '../../babylon/FloorplanLighting';
 import { setEntityCache } from '../../services/entityCache';
 import { getSetting, updateSettings, DEFAULT_CAMERA_SENSITIVITY, type CameraSensitivity, type HomeViewPose } from '../../services/settingsStore';
-import { HAConnection, type HAConnectionStatus, type HALike, setActiveHAConnection } from '../../services/haWebSocket';
+import { HAConnection, type HAConnectionStatus, type HALike, setActiveHAConnection, runCommand } from '../../services/haWebSocket';
+import { whiteChannelServiceData } from '../../utils/lightWhiteChannel';
+import CommandNotice from '../../components/CommandNotice';
 import { DemoHAConnection } from '../../services/demoHAConnection';
 import { useDemoMode } from '../../contexts/DemoModeContext';
 import DayDemoOverlay from '../../components/DayDemo/DayDemoOverlay';
@@ -249,12 +253,15 @@ export default function Dashboard() {
   const closeHomeWarnings = useCallback(() => setHomeWarningsOpen(false), []);
   const [haSettingsVersion, setHaSettingsVersion] = useState(0);
   const [modelStatus, setModelStatus] = useState('loading');
+  // Shown in ModelLoadOverlay until the scene is ready.
+  const [modelProgress, setModelProgress] = useState<{ phase: 'download' | 'loading'; percent: number | null }>({ phase: 'loading', percent: null });
   const [modelStatusColor, setModelStatusColor] = useState<string | undefined>(undefined);
   const [modelReloadVersion, setModelReloadVersion] = useState(0);
 
   const handleReloadModel = useCallback(() => {
     setSceneReady(false);
     setModelStatus('loading');
+    setModelProgress({ phase: 'loading', percent: null });
     setModelStatusColor('var(--yellow)');
     setModelReloadVersion((version) => version + 1);
   }, []);
@@ -542,14 +549,11 @@ export default function Dashboard() {
     if (!ctx || !casters) return;
     const oldSg = ctx.sunLight.getShadowGenerator();
     if (oldSg) oldSg.dispose();
-    if (res === 0) return;
-    const sg = new ShadowGenerator(res, ctx.sunLight);
-    sg.usePercentageCloserFiltering = true;
-    sg.filteringQuality = sunShadowFilteringQuality();
-    sg.bias = 0.001;
-    sg.normalBias = 0.02;
-    for (const mesh of casters) sg.addShadowCaster(mesh, false);
-    batchStaticSunShadows(sg);
+    // Same setup as at load (static batches, on-demand refresh); the frustum set at
+    // load stays as it is and resolution 0 leaves shadows off. Weather effects pick
+    // up the new generator by themselves.
+    setupSunShadows(ctx, casters, undefined, res);
+    ctx.requestRender();
   }, []);
 
   const handlePointShadowResChange = useCallback((res: number) => {
@@ -1033,6 +1037,20 @@ export default function Dashboard() {
         if (disposed) return;
         sceneCtxRef.current = ctx;
       }
+      // Phone pages start without the shared 3D model: fetch a changed one now
+      // (with progress), before the config and the model are read.
+      if (!simulationMode) {
+        try {
+          await ensureSharedModel(fraction => {
+            if (!disposed) setModelProgress({ phase: 'download', percent: fraction === null ? null : fraction * 100 });
+          });
+        } catch (err) {
+          // Like the editor: a failed shared update falls back to the locally stored model.
+          console.warn('[Model] Shared model update failed', err);
+        }
+        if (disposed) return;
+        setModelProgress({ phase: 'loading', percent: null });
+      }
       // Load config
       if (simulationMode) {
         configRef.current = SIMULATION_CONFIG;
@@ -1078,7 +1096,11 @@ export default function Dashboard() {
       try {
         const renderAtLoad = getSetting('render');
         const showTexturesAtLoad = renderAtLoad.showTextures;
-        const result = await loadModel(ctx.scene, modelBlob, undefined, {
+        // The app's own overlay (ModelLoadOverlay) replaces Babylon's branded loading screen.
+        SceneLoaderFlags.ShowLoadingScreen = false;
+        const result = await loadModel(ctx.scene, modelBlob, percent => {
+          if (!disposed) setModelProgress({ phase: 'loading', percent });
+        }, {
           showTextures: showTexturesAtLoad,
           sketchColor: renderAtLoad.sketchColor,
           sketchSpecular: renderAtLoad.sketchSpecular,
@@ -1088,6 +1110,8 @@ export default function Dashboard() {
         });
         markStartup('model');
         if (disposed) return;
+        // The remaining scene setup has no measurable progress.
+        setModelProgress({ phase: 'loading', percent: null });
 
         ctx.camera.lowerRadiusLimit = result.diagonal * 0.27;
         ctx.camera.upperRadiusLimit = result.diagonal * 5;
@@ -1470,6 +1494,16 @@ export default function Dashboard() {
           canvas!.style.cursor = 'default';
         }
       };
+      // Same result as updateHover() for a pick that hits nothing hoverable.
+      const clearHover = () => {
+        if (hoveredLightEntityId) {
+          const previous = meshMapRef.current[hoveredLightEntityId];
+          if (previous) setLightTouchZoneHovered(previous, false);
+          hoveredLightEntityId = null;
+          leaveQuick();
+        }
+        if (canvas!.style.cursor !== 'default') canvas!.style.cursor = 'default';
+      };
       ctx.scene.onBeforeRenderObservable.add(() => {
         if (!pendingHover) return;
         const evt = pendingHover;
@@ -1479,6 +1513,19 @@ export default function Dashboard() {
         const pick = ctx.scene.pick(ctx.scene.pointerX, ctx.scene.pointerY, hoverPredicate, false);
         if (pick) updateHover(evt, pick);
       });
+
+      // Active touch points, so a pinch never picks.
+      const touchPointers = new Set<number>();
+      const touchTracking = new AbortController();
+      canvas!.addEventListener('pointerdown', (event) => {
+        if (event.pointerType !== 'touch') return;
+        if (event.isPrimary) touchPointers.clear(); // a new gesture; drops missed releases
+        touchPointers.add(event.pointerId);
+      }, { capture: true, passive: true, signal: touchTracking.signal });
+      const releaseTouch = (event: PointerEvent) => { touchPointers.delete(event.pointerId); };
+      window.addEventListener('pointerup', releaseTouch, { capture: true, passive: true, signal: touchTracking.signal });
+      window.addEventListener('pointercancel', releaseTouch, { capture: true, passive: true, signal: touchTracking.signal });
+      ctx.scene.onDisposeObservable.addOnce(() => touchTracking.abort());
 
       ctx.scene.onPointerMove = (_evt, _pickResult) => {
         if (walkthroughRef.current?.mode !== 'normal' && walkthroughRef.current) return;
@@ -1519,6 +1566,18 @@ export default function Dashboard() {
             pressedEntity = null;
           }
         }
+        // Mouse drags (orbit, pan) and touch gestures that did not start on a
+        // pressable object cannot hover anything: skip the whole model pick.
+        const isTouch = _evt.pointerType === 'touch';
+        // A completed long press keeps its entity until the finger lifts; small
+        // jitter while holding must keep the touch zone lit.
+        const heldAfterLongPress = pressedEntity !== null && Math.hypot(_evt.clientX - pressStartX, _evt.clientY - pressStartY) <= MOVE_THRESHOLD;
+        const pressCandidate = pressTimer !== null || heldAfterLongPress || !!pressedSmartDeviceId || !!pressedDisplayId || !!pressedBlindId || !!pressedTubeId;
+        if ((!isTouch && _evt.buttons) || (isTouch && (!pressCandidate || touchPointers.size > 1))) {
+          clearHover();
+          pendingHover = null;
+          return;
+        }
         // Hover picking is deferred to the next frame (see below).
         pendingHover = _evt;
       };
@@ -1535,7 +1594,14 @@ export default function Dashboard() {
       setSceneReady(true);
     }
 
-    init();
+    // An unexpected error (e.g. IndexedDB unavailable) must not leave the load
+    // overlay spinning: show the error card with retry instead.
+    init().catch((e) => {
+      if (disposed) return;
+      console.error('[Model] Start error:', e);
+      setModelStatus('failed');
+      setModelStatusColor('var(--red)');
+    });
 
     return () => {
       disposed = true;
@@ -1585,6 +1651,16 @@ export default function Dashboard() {
     if (scene) showGroundGrid(scene);
   }, [sceneReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A state snapshot replaces lastStatesRef.current. Signal consumers (doors, vacuum)
+  // re-render from a broadcast with the props of the last commit, so the broadcast
+  // waits until the render that passes them the new object has committed.
+  const snapshotSignalRef = useRef(false);
+  useEffect(() => {
+    if (!snapshotSignalRef.current) return;
+    snapshotSignalRef.current = false;
+    notifyEntityStates();
+  });
+
   // Connect to Home Assistant (or demo adapter) — re-runs when demoMode changes
   useEffect(() => {
     if (!sceneReady) return;
@@ -1600,6 +1676,21 @@ export default function Dashboard() {
       }
     }
 
+    // A short drop (e.g. a stale socket replaced after the tablet wakes) must not
+    // flash every lamp and blind to unavailable; blank the scene only after a grace period.
+    let offlineTimer: ReturnType<typeof setTimeout> | null = null;
+    const showOffline = () => {
+      delete lastStatesRef.current[HUE_SYNC_SWITCH];
+      for (const entry of Object.values(displayMeshMapRef.current)) updateDisplayTexture(entry, {});
+      refreshQuickStates(n=>n+1);
+      Object.values(smartDeviceMeshMapRef.current).filter(e=>e.config.appliance).forEach(e=>updateSmartDeviceState(e,null));
+      for (const [entityId, entry] of Object.entries(meshMapRef.current)) {
+        if (entry.floorplanRig) applyLightState(entityId, { entity_id: entityId, state: 'unavailable', attributes: {} });
+      }
+      for (const entry of Object.values(blindMeshMapRef.current)) {
+        updateBlindState(entry, { entity_id: entry.config.entityId, state: 'unavailable', attributes: {} });
+      }
+    };
     const callbacks = {
       onStatusChanged: (status: HAConnectionStatus) => {
         setHaStatus(status);
@@ -1610,22 +1701,23 @@ export default function Dashboard() {
             const data=raw as {latitude?:number;longitude?:number};
             if(typeof data.latitude!=='number'||typeof data.longitude!=='number'||!Number.isFinite(data.latitude)||!Number.isFinite(data.longitude)||Math.abs(data.latitude)>90||Math.abs(data.longitude)>180)return;
             const current=configRef.current;if(!current)return;
-            const location={...current.location,latitude:data.latitude,longitude:data.longitude};
-            configRef.current={...current,location};updateConfig({location});refreshQuickStates(n=>n+1);
+            if(current.location.latitude===data.latitude&&current.location.longitude===data.longitude)return;
+            // In place like the north offset: the stored config drops HA coordinates anyway,
+            // and a new config object would re-run every [config] effect and publish a shared revision.
+            current.location={...current.location,latitude:data.latitude,longitude:data.longitude};
+            refreshQuickStates(n=>n+1);
           }).catch(()=>{/* Keep the last configured location when HA config is unavailable. */});
         }
-        if (status !== 'connected') {
-          delete lastStatesRef.current[HUE_SYNC_SWITCH];
-          for (const entry of Object.values(displayMeshMapRef.current)) updateDisplayTexture(entry, {});
-          refreshQuickStates(n=>n+1);
-          Object.values(smartDeviceMeshMapRef.current).filter(e=>e.config.appliance).forEach(e=>updateSmartDeviceState(e,null));
-          for (const [entityId, entry] of Object.entries(meshMapRef.current)) {
-            if (entry.floorplanRig) applyLightState(entityId, { entity_id: entityId, state: 'unavailable', attributes: {} });
-          }
-          for (const entry of Object.values(blindMeshMapRef.current)) {
-            updateBlindState(entry, { entity_id: entry.config.entityId, state: 'unavailable', attributes: {} });
-          }
+        if (status === 'connected') {
+          if (offlineTimer) { clearTimeout(offlineTimer); offlineTimer = null; }
+          return;
         }
+        if (status !== 'auth_error') {
+          if (!offlineTimer) offlineTimer = setTimeout(() => { offlineTimer = null; showOffline(); }, 3000);
+          return;
+        }
+        if (offlineTimer) { clearTimeout(offlineTimer); offlineTimer = null; }
+        showOffline();
       },
       onStateChanged: (entityId: string, state: HAState) => {
         // Scene-bound entities render promptly instead of at the static floor rate;
@@ -1708,6 +1800,9 @@ export default function Dashboard() {
         );
         setLightSceneOptions(buildSceneOptions(states));
         lastStatesRef.current = Object.fromEntries(states.map(state => [state.entity_id, state]));
+        // Consumers keyed on the entity signal (doors, vacuum, markers) must see the new
+        // snapshot: broadcast after the render below commits (see snapshotSignalRef).
+        snapshotSignalRef.current = true;
         setHomeStatusRegistry([]);
         const statusConnection = haRef.current;
         void statusConnection?.request({ type: 'config/entity_registry/list' }).then(entries => {
@@ -1784,15 +1879,18 @@ export default function Dashboard() {
 
     // When the app returns to the foreground (e.g. after the WebView was
     // suspended in the background for a long time), the socket may be a dead
-    // "zombie" that still reports OPEN. Force a fresh connection so the next
-    // entity tap works without needing to relaunch the app.
+    // "zombie" that still reports OPEN. Verify it with a ping and reconnect only
+    // when it is dead, so a healthy socket keeps the scene as it is.
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') haRef.current?.forceReconnect();
+      if (document.visibilityState !== 'visible') return;
+      const connection = haRef.current;
+      if (connection?.verify) connection.verify(); else connection?.forceReconnect();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (offlineTimer) { clearTimeout(offlineTimer); offlineTimer = null; }
       haRef.current?.dispose();
       haRef.current = null;
       setActiveHAConnection(null);
@@ -2163,85 +2261,73 @@ export default function Dashboard() {
     return haRef.current?.callService('cover', 'set_cover_position', entityId, { position }) ?? Promise.reject(new Error('Nicht verbunden'));
   }, []);
 
-  const handleMediaTurnOn = useCallback((entityId: string) => {
-    haRef.current?.callService('media_player', 'turn_on', entityId);
+  // Device commands: failures are logged and shown briefly by CommandNotice.
+  // runCommand rejects (dialogs roll back); sendCommand is fire and forget.
+  const sendCommand = useCallback((domain: string, service: string, entityId: string, data?: Record<string, unknown>) => {
+    void runCommand(haRef.current, domain, service, entityId, data).catch(() => {});
   }, []);
+
+  const handleMediaTurnOn = useCallback((entityId: string) => {
+    sendCommand('media_player', 'turn_on', entityId);
+  }, [sendCommand]);
 
   const handleMediaTurnOff = useCallback((entityId: string) => {
-    haRef.current?.callService('media_player', 'turn_off', entityId);
-  }, []);
+    sendCommand('media_player', 'turn_off', entityId);
+  }, [sendCommand]);
 
   const handleMediaPlayPause = useCallback((entityId: string) => {
-    haRef.current?.callService('media_player', 'media_play_pause', entityId);
-  }, []);
+    sendCommand('media_player', 'media_play_pause', entityId);
+  }, [sendCommand]);
 
   const handleMediaStop = useCallback((entityId: string) => {
-    haRef.current?.callService('media_player', 'media_stop', entityId);
-  }, []);
+    sendCommand('media_player', 'media_stop', entityId);
+  }, [sendCommand]);
 
   const handleMediaSetVolume = useCallback((entityId: string, volume: number) => {
-    haRef.current?.callService('media_player', 'volume_set', entityId, { volume_level: volume });
+    return runCommand(haRef.current, 'media_player', 'volume_set', entityId, { volume_level: volume });
   }, []);
 
   const handleMediaSelectSource = useCallback((entityId: string, source: string) => {
-    haRef.current?.callService('media_player', 'select_source', entityId, { source });
-  }, []);
+    sendCommand('media_player', 'select_source', entityId, { source });
+  }, [sendCommand]);
 
   const handleRemoteButtonPress = useCallback((entityId: string) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected) return;
     const domain = entityId.split('.')[0];
-    ha.callService(domain, 'press', entityId);
+    sendCommand(domain, 'press', entityId);
+  }, [sendCommand]);
+
+  // Light dialog commands return the promise; Hue Sync keeps its lock (no call, rejected).
+  const lampCommand = useCallback((entityId: string, service: string, data?: Record<string, unknown>) => {
+    if (isHueSyncLocked(entityId, lastStatesRef.current)) return Promise.reject(new Error('Hue Sync active'));
+    return runCommand(haRef.current, entityId.split('.')[0], service, entityId, data);
   }, []);
 
-  const handleToggle = useCallback((entityId: string) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-    const domain = entityId.split('.')[0];
-    ha.callService(domain, 'toggle', entityId);
-  }, []);
+  const handleToggle = useCallback((entityId: string) => lampCommand(entityId, 'toggle'), [lampCommand]);
 
-  const handleBrightness = useCallback((entityId: string, brightness: number) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-    ha.callService('light', 'turn_on', entityId, { brightness });
-  }, []);
+  const handleBrightness = useCallback((entityId: string, brightness: number) =>
+    lampCommand(entityId, 'turn_on', { brightness }), [lampCommand]);
 
-  const handleColorTemp = useCallback((entityId: string, colorTempKelvin: number) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-    ha.callService('light', 'turn_on', entityId, { color_temp_kelvin: colorTempKelvin });
-  }, []);
+  const handleColorTemp = useCallback((entityId: string, colorTempKelvin: number) =>
+    lampCommand(entityId, 'turn_on', { color_temp_kelvin: colorTempKelvin }), [lampCommand]);
 
   const handleColor = useCallback(
-    (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) => {
-      const ha = haRef.current;
-      if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-      ha.callService('light', 'turn_on', entityId, {
+    (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) =>
+      lampCommand(entityId, 'turn_on', {
         ...(hsColor ? { hs_color: [hsColor.h, hsColor.s] } : { rgb_color: [color.r, color.g, color.b] }),
         brightness,
-      });
-    },
-    [],
+      }),
+    [lampCommand],
   );
 
-  const handleWhiteChannel = useCallback((entityId: string, white: number) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-    ha.callService('light', 'turn_on', entityId, { white_value: white });
-  }, []);
+  const handleWhiteChannel = useCallback((entityId: string, white: number) =>
+    lampCommand(entityId, 'turn_on', whiteChannelServiceData(lastStatesRef.current[entityId]?.attributes, white)), [lampCommand]);
 
-  const handleEffect = useCallback((entityId: string, effect: string) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected || isHueSyncLocked(entityId,lastStatesRef.current)) return;
-    ha.callService('light', 'turn_on', entityId, { effect });
-  }, []);
+  const handleEffect = useCallback((entityId: string, effect: string) =>
+    lampCommand(entityId, 'turn_on', { effect }), [lampCommand]);
 
   const handleActivateScene = useCallback((entityId: string) => {
-    const ha = haRef.current;
-    if (!ha?.isConnected) return;
-    ha.callService('scene', 'turn_on', entityId);
-  }, []);
+    sendCommand('scene', 'turn_on', entityId);
+  }, [sendCommand]);
 
   const handleRebuildLights = useCallback((stripConfig: StripConfig, singleRange: number) => {
     const ctx = sceneCtxRef.current;
@@ -2385,8 +2471,9 @@ export default function Dashboard() {
         else if (settingsOpen) setSettingsOpen(false);
         else if (remoteModalVisible) handleRemoteModalClose();
         else if (blindModalVisible) handleBlindModalClose();
+        else if (displayModalVisible) handleDisplayModalClose();
         else handleModalClose();
-      } else if (e.key === ' ' && !settingsOpen && !modalVisible && !remoteModalVisible && !blindModalVisible) {
+      } else if (e.key === ' ' && !settingsOpen && !modalVisible && !remoteModalVisible && !blindModalVisible && !displayModalVisible) {
         e.preventDefault();
         if (homeViewSetting) saveHomeView();
         else resetView();
@@ -2398,7 +2485,7 @@ export default function Dashboard() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [handleModalClose, handleRemoteModalClose, handleBlindModalClose, settingsOpen, modalVisible, remoteModalVisible, blindModalVisible, resetView, navigate, homeViewSetting, saveHomeView, changeNavigationMode]);
+  }, [handleModalClose, handleRemoteModalClose, handleBlindModalClose, handleDisplayModalClose, settingsOpen, modalVisible, remoteModalVisible, blindModalVisible, displayModalVisible, resetView, navigate, homeViewSetting, saveHomeView, changeNavigationMode]);
 
   // 3-finger touch to reset view (mobile)
   useEffect(() => {
@@ -2475,6 +2562,9 @@ export default function Dashboard() {
     <div className="dashboard-wrapper">
       <div className="dashboard">
         <canvas ref={canvasRef} tabIndex={0} aria-label="3D-Wohnung" onPointerLeave={leaveQuick} onWheel={closeQuick} />
+        {modelStatus === 'failed'
+          ? <ModelLoadOverlay phase="failed" onRetry={handleReloadModel} onSettings={() => setSettingsOpen(true)} />
+          : !sceneReady && <ModelLoadOverlay phase={modelProgress.phase} percent={modelProgress.percent} />}
         {!matchingOpen && sceneReady && sceneCtxRef.current && configRef.current && <MarkerCategoryScope value="light"><LightClusterMarkers scene={sceneCtxRef.current.scene} config={configRef.current} meshes={meshMapRef.current} states={lastStatesRef.current} onOpen={showQuick} onLeave={leaveQuick} onAssign={id=>{closeQuick();setMatchingCategory(configRef.current?.model?.floorplan?.objects.find(o=>o.id===id)?.domain==='light'?'light':'other');setMatchingObjectId(id);setMatchingOpen(true);}}/></MarkerCategoryScope>}
 
 
@@ -2569,6 +2659,7 @@ export default function Dashboard() {
             </div>
           )}
         />
+        <CommandNotice />
 
         {calendarOpen && <Suspense fallback={null}><CalendarView onClose={() => setCalendarOpen(false)} /></Suspense>}
         {kaloOpen && <Suspense fallback={null}><KaloPanel onClose={() => setKaloOpen(false)} /></Suspense>}
@@ -2700,10 +2791,10 @@ export default function Dashboard() {
           visible={displayModalVisible}
           onClose={handleDisplayModalClose}
           onSetTemperature={(entityId, temperature) => {
-            haRef.current?.callService('climate', 'set_temperature', entityId, { temperature });
+            sendCommand('climate', 'set_temperature', entityId, { temperature });
           }}
           onSetHvacMode={(entityId, mode) => {
-            haRef.current?.callService('climate', 'set_hvac_mode', entityId, { hvac_mode: mode });
+            sendCommand('climate', 'set_hvac_mode', entityId, { hvac_mode: mode });
           }}
           onMediaTurnOn={handleMediaTurnOn}
           onMediaTurnOff={handleMediaTurnOff}

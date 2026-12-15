@@ -62,6 +62,12 @@ Neue Demo-Kapitel brauchen mindestens 5 s Echtzeit (Test) und verschieben die no
   `vendor-babylon-glsl` und `vendor-babylon-wgsl` und werden beim ersten Material nachgeladen; seltene Teile
   (Texturformate, OpenPBR, glTF Interaktivität) folgen bei Bedarf.
 - Das Add-on Image komprimiert Textdateien beim Build (`gzip -9`), Nginx liefert sie mit `gzip_static` aus.
+- Seiten ohne 3D (Einstieg, App, Handy Startseite, Einkaufsliste, Kalender) dürfen nichts aus `src/babylon/` importieren,
+  sonst lädt jede Route den Babylon Kern vor dem ersten Bild. Reine Sonnenrechnung liegt in `src/services/sunPosition.ts`.
+  `npm run check:chunks` prüft das nach dem Build (auch in der CI).
+- Diese Seiten laden das gemeinsame Modell nicht vorab; Board und Editor rufen `ensureSharedModel()` mit Fortschritt auf.
+  Offene Seiten vergleichen `version.json` mit dem eigenen Build und laden nach einem Add-on Update ohne laufende
+  Bedienung neu.
 
 ## Offene Grenzen
 

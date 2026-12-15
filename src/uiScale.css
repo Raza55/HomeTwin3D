@@ -58,6 +58,61 @@ html[data-ui-compact] .settings-modal {
 html[data-ui-compact] .settings-title { min-width: 0; overflow-wrap: anywhere; }
 html[data-ui-compact] .settings-header .settings-icon-btn { flex-shrink: 0; }
 html[data-ui-compact] .settings-slider input { min-width: 0; }
+/* Device popups and detail dialogs on touch screens (an iPad with a trackpad
+   still reports a coarse pointer). The html prefix outranks the component
+   styles, which load later. Popups only grow in width and base font size: they
+   place themselves with fixed coordinates, so zoom would shift them. */
+@media (any-pointer: coarse) {
+  html .light-quick-icon,
+  html .fan-popup header button,
+  html .echo-popup header button,
+  html .coffee-popup header button,
+  html .vacuum-popup header button,
+  html .appliance-popup header button,
+  html .door-popup header button,
+  html .it-popup header button,
+  html .modal-close-btn {
+    min-width: 44px;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+  }
+  html .light-quick footer button,
+  html .cluster-tabs button,
+  html .cluster-members button,
+  html .cluster-presets button,
+  html .scene-chip,
+  html .energy-periods button {
+    min-height: 44px;
+  }
+  html .energy-periods { grid-auto-rows: 44px; }
+  html .light-quick-colors button { width: 36px; height: 36px; flex-shrink: 0; }
+  html .light-quick-colors input { height: 36px; }
+
+  /* Light dialog: a taller hit area around the thin track and a larger thumb. */
+  html .light-modal .modal-slider {
+    height: 32px;
+    padding: 14px 0;
+    background-clip: content-box;
+  }
+  html .light-modal .modal-slider::-webkit-slider-thumb { width: 28px; height: 28px; }
+  html .light-modal .toggle-switch { width: 52px; height: 30px; }
+  html .light-modal .toggle-track { border-radius: 15px; }
+  html .light-modal .toggle-thumb { width: 24px; height: 24px; }
+  html .light-modal .toggle-switch input:checked + .toggle-track + .toggle-thumb,
+  html .light-modal .toggle-switch[aria-checked="true"] .toggle-thumb { transform: translateX(22px); }
+
+  html .light-quick { width: calc(248px * var(--ui-scale, 1)); font-size: calc(13px * var(--ui-scale, 1)); }
+  html .light-quick.blind-quick { width: calc(272px * var(--ui-scale, 1)); }
+  html .fan-popup, html .echo-popup { width: calc(270px * var(--ui-scale, 1)); font-size: calc(13px * var(--ui-scale, 1)); }
+  html .coffee-popup, html .vacuum-popup { width: calc(300px * var(--ui-scale, 1)); font-size: calc(14px * var(--ui-scale, 1)); }
+  html .door-popup { width: calc(245px * var(--ui-scale, 1)); font-size: calc(12px * var(--ui-scale, 1)); }
+  html .fan-popup, html .echo-popup, html .door-popup {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+}
+
 @container (max-width: 360px) {
   .settings-row { flex-wrap: wrap; }
   .settings-row-control { max-width: 100%; }

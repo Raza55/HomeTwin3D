@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseShoppingInput, learnPurchase, shoppingSuggestions, fetchShoppingLists, fetchShoppingItems, addShoppingItem, readItems, readPurchases } from '../src/services/shopping.ts';
+import { parseShoppingInput, learnPurchase, shoppingSuggestions, fetchShoppingLists, fetchShoppingItems, addShoppingItem, readItems, readPurchases, pollShopping, ShoppingChanges, removeShoppingItems, removeCompletedShoppingItems } from '../src/services/shopping.ts';
 import { detectShoppingCategory, categoryFor, shoppingProductKey, groupShoppingItems, validateCategoryOverrides } from '../src/services/shoppingCategories.ts';
 import { shoppingProducts, shoppingSets, presetNames, matchesShoppingSearch } from '../src/services/shoppingPresets.ts';
 
@@ -87,4 +87,88 @@ test('duplicate open items are skipped and completed ones updated by UID', async
   assert.deepEqual(calls.pop(), ['todo','update_item','todo.test',{item:'b',status:'needs_action'}]);
   await addShoppingItem(conn, 'todo.test', 'Bread', [], false);
   assert.deepEqual(calls.pop(), ['todo','add_item','todo.test',{item:'Bread'}]);
+});
+
+/** Fake HA connection: answers get_states and todo get_items, records service calls. */
+function fakeHA({ lists = [{entity_id:'todo.groceries',state:'1',attributes:{friendly_name:'Groceries',supported_features:7}}], items = [{uid:'a',summary:'Milk',status:'needs_action'}] } = {}) {
+  const ha = { getStates: 0, getItems: 0, calls: [], failItems: false, lists, items, isConnected: true };
+  ha.request = async msg => {
+    if (msg.type === 'get_states') { ha.getStates++; return ha.lists; }
+    if (msg.service === 'get_items') { ha.getItems++; if (ha.failItems) throw new Error('Timeout'); return {response:{[msg.target.entity_id]:{items:ha.items}}}; }
+    throw new Error('unexpected ' + msg.type);
+  };
+  ha.callService = async (...args) => { ha.calls.push(args); };
+  return ha;
+}
+test('polls fetch the list catalogue once and only the selected items afterwards', async () => {
+  const ha = fakeHA(); const cache = { lists: null };
+  for (let n = 0; n < 3; n++) {
+    const poll = await pollShopping(ha, 'todo.groceries', cache);
+    assert.equal(poll.items.length, 1); assert.equal(poll.lists[0].features, 7);
+  }
+  assert.equal(ha.getStates, 1); assert.equal(ha.getItems, 3);
+  // A failed load clears the cache, so the next poll refreshes the lists.
+  ha.failItems = true;
+  await assert.rejects(pollShopping(ha, 'todo.groceries', cache));
+  assert.equal(cache.lists, null);
+  ha.failItems = false;
+  await pollShopping(ha, 'todo.groceries', cache);
+  assert.equal(ha.getStates, 2);
+  // Clearing the cache (reconnect, manual refresh) has the same effect.
+  cache.lists = null; await pollShopping(ha, 'todo.groceries', cache);
+  assert.equal(ha.getStates, 3);
+});
+test('local list polls read the catalogue only, unavailable lists retry it', async () => {
+  const ha = fakeHA({ lists: [{entity_id:'todo.groceries',state:'unavailable'}] }); const cache = { lists: null };
+  assert.deepEqual(await pollShopping(ha, 'local', cache), { lists: [{id:'todo.groceries',name:'todo.groceries',features:0,available:false}], items: null });
+  await pollShopping(ha, 'local', cache);
+  assert.equal(ha.getStates, 1); assert.equal(ha.getItems, 0);
+  const poll = await pollShopping(ha, 'todo.groceries', cache);
+  assert.equal(poll.items, null); assert.equal(poll.lists.length, 1);
+  assert.equal(cache.lists, null, 'an unavailable list is looked up again on the next poll');
+  assert.equal(ha.getItems, 0);
+  assert.equal(ha.getStates, 2, 'one catalogue request per poll while the list is unavailable');
+});
+test('selecting a list the cached catalogue shows as unavailable checks the catalogue again', async () => {
+  const ha = fakeHA({ lists: [{entity_id:'todo.groceries',state:'unavailable'}] }); const cache = { lists: null };
+  await pollShopping(ha, 'local', cache);
+  ha.lists = [{entity_id:'todo.groceries',state:'2',attributes:{supported_features:7}}];
+  const poll = await pollShopping(ha, 'todo.groceries', cache);
+  assert.equal(poll.items.length, 1, 'items load at once instead of after the next poll');
+  assert.equal(ha.getStates, 2); assert.equal(cache.lists[0].available, true);
+  await pollShopping(ha, 'todo.groceries', cache);
+  assert.equal(ha.getStates, 2, 'afterwards the cache is used again');
+});
+test('check-off changes the row at once, rolls back on failure and blocks polls while pending', async () => {
+  const changes = new ShoppingChanges();
+  let items = [{uid:'a',summary:'Milk',status:'needs_action'}, {uid:'b',summary:'Bread',status:'needs_action'}];
+  const apply = update => { items = update(items); };
+  let confirm; const sent = [];
+  const before = changes.stamp();
+  const run = changes.toggle(items[0], status => { sent.push(status); return new Promise((resolve, reject) => { confirm = { resolve, reject }; }); }, apply);
+  assert.equal(items[0].status, 'completed', 'optimistic');
+  assert.equal(items[1].status, 'needs_action');
+  assert.deepEqual(sent, ['completed']);
+  assert.ok(changes.pending.has('a'));
+  const during = changes.stamp();
+  assert.equal(changes.accepts(before), false, 'a poll started before the tap is dropped');
+  assert.equal(changes.accepts(during), false, 'a poll during the change is dropped');
+  assert.equal(await changes.toggle(items[0], async () => assert.fail('double tap must not send'), apply), false);
+  confirm.resolve();
+  assert.equal(await run, true);
+  assert.equal(changes.pending.size, 0);
+  assert.equal(changes.accepts(during), false, 'a poll that overlapped the change is still dropped');
+  assert.equal(changes.accepts(changes.stamp()), true);
+  assert.equal(items[0].status, 'completed');
+
+  await assert.rejects(changes.toggle(items[1], async () => { throw new Error('Offline'); }, apply));
+  assert.equal(items[1].status, 'needs_action', 'rolled back');
+  assert.equal(changes.pending.size, 0);
+});
+test('removal uses the todo delete services by UID', async () => {
+  const ha = fakeHA();
+  await removeShoppingItems(ha, 'todo.groceries', ['a', 'b']);
+  await removeShoppingItems(ha, 'todo.groceries', []);
+  await removeCompletedShoppingItems(ha, 'todo.groceries');
+  assert.deepEqual(ha.calls, [['todo','remove_item','todo.groceries',{item:['a','b']}], ['todo','remove_completed_items','todo.groceries']]);
 });

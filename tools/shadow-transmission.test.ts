@@ -56,6 +56,34 @@ test('idle shadow validation reads no vertex arrays and detects changed shared p
   } finally { scene.dispose(); engine.dispose(); }
 });
 
+test('large shadow batches drop hidden sources next frame and moved sources within the round-robin', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const material = new StandardMaterial('opaque', scene);
+    const meshes = Array.from({ length: 100 }, (_, i) => { const m = MeshBuilder.CreateBox(`box${i}`, {}, scene); m.material = material; return m; });
+    const light = new DirectionalLight('sun', Vector3.Down(), scene), shadow = new ShadowGenerator(64, light);
+    meshes.forEach(m => shadow.addShadowCaster(m, false)); batchStaticSunShadows(shadow);
+    const map = shadow.getShadowMap()!;
+    assert.equal(map.renderList!.length, 1);
+    let worldChecks = 0;
+    meshes.forEach(m => { const original = m.computeWorldMatrix.bind(m); m.computeWorldMatrix = (...args) => { worldChecks++; return original(...args); }; });
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    assert.ok(worldChecks <= 32, 'world matrices are checked round-robin, not all per frame');
+    meshes[99].setEnabled(false);
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    assert.equal(map.renderList!.length, 100, 'a hidden source drops the batch on the next frame');
+
+    const others = Array.from({ length: 100 }, (_, i) => { const m = MeshBuilder.CreateBox(`other${i}`, {}, scene); m.material = material; m.position.y = 5; return m; });
+    const second = new ShadowGenerator(64, new DirectionalLight('sun2', Vector3.Down(), scene));
+    others.forEach(m => second.addShadowCaster(m, false)); batchStaticSunShadows(second);
+    const secondMap = second.getShadowMap()!;
+    assert.equal(secondMap.renderList!.length, 1);
+    others[57].position.x = 1;
+    for (let i = 0; i < 4; i++) { scene.incrementRenderId(); scene.onBeforeRenderObservable.notifyObservers(scene); }
+    assert.equal(secondMap.renderList!.length, 100, 'a moved source falls back within ceil(100 / 32) frames');
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
 test('disposing shadow target restores the original list and frees proxies', () => {
   const engine = new NullEngine(); const scene = new Scene(engine);
   try {

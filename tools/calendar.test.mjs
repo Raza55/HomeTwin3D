@@ -96,6 +96,9 @@ test('event data lines: people, grade and API key', async () => {
   assert.deepEqual(m.readMeta('', 'Anna: Klausur Latein', ['Anna', 'Ben']).persons, ['Anna'], 'title prefix of a known person');
   assert.deepEqual(m.readMeta('', 'Schule: Wandertag', ['Anna']).persons, []);
   assert.equal(m.readMeta('Note: 16 Punkte').grade, undefined);
+  // Only the timetable marker is a data line; other "Art:" lines are notes and survive a save
+  assert.equal(m.readMeta('Vorsorge\nArt: Vorsorge').notes, 'Vorsorge\nArt: Vorsorge');
+  assert.equal(m.writeMeta(m.readMeta('Vorsorge\nArt: Vorsorge')), 'Vorsorge\nArt: Vorsorge');
   assert.deepEqual([15, 13, 12, 10, 9, 7, 6, 4, 3, 1, 0].map(m.pointsToGrade), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]);
   assert.equal(m.personInitials('Anna', ['Anna', 'Ben']), 'A');
   assert.equal(m.personInitials('Robin', ['Robin', 'Rosa']), 'Ro');
@@ -219,6 +222,40 @@ test('clearing the last metadata field sends an empty description to HA', async 
     summary: 'Klausur', start: now, end: new Date(+now + 3600000), allDay: false, description: '',
   });
   assert.equal(calls[0].event.description, '');
+});
+
+test('a calendar subscription without events is reported, a valid push clears it', async (t) => {
+  const { calendarBackend, CALENDAR_SUBSCRIBE_TIMEOUT_MS } = await import('../src/services/calendar/haCalendar.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pushes = new Map();
+  const conn = { isConnected: true, request: async () => [], subscribe(msg, onEvent) { pushes.set(msg.entity_id, onEvent); return () => pushes.delete(msg.entity_id); } };
+  const backend = calendarBackend(conn);
+  const errors = [], received = [];
+  const end = new Date(+now + 7 * 86400000);
+  const stop = backend.subscribe('calendar.family', now, end, events => received.push(events), reason => errors.push(reason));
+  // Silent subscription (HA answered with an error the connection drops)
+  t.mock.timers.tick(CALENDAR_SUBSCRIBE_TIMEOUT_MS);
+  assert.deepEqual(errors, ['timeout']);
+  // A push without an events list
+  pushes.get('calendar.family')({ events: null });
+  assert.deepEqual(errors, ['timeout', 'no events']);
+  pushes.get('calendar.family')({ events: [{ summary: 'Elternabend', start: '2026-10-07T19:00:00+02:00', end: '2026-10-07T20:00:00+02:00' }] });
+  assert.equal(received.length, 1);
+  assert.equal(received[0][0].summary, 'Elternabend');
+  stop();
+  assert.equal(pushes.size, 0);
+
+  // A calendar that answers in time is not reported; while offline the check waits
+  conn.isConnected = false;
+  const late = [];
+  const stopLate = backend.subscribe('calendar.family', now, end, () => {}, reason => late.push(reason));
+  t.mock.timers.tick(CALENDAR_SUBSCRIBE_TIMEOUT_MS);
+  assert.deepEqual(late, [], 'no report while disconnected');
+  pushes.get('calendar.family')({ events: [] });
+  conn.isConnected = true;
+  t.mock.timers.tick(CALENDAR_SUBSCRIBE_TIMEOUT_MS * 2);
+  assert.deepEqual(late, []);
+  stopLate();
 });
 
 

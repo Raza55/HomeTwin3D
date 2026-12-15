@@ -4,7 +4,7 @@ import { fineSliderRange } from '../utils/editorControls';
 import { FormPanel, AccordionSection } from './FormPanel';
 import EntityPicker, { type HAEntityOption } from './EntityPicker';
 import { useTranslation } from '../contexts/LanguageContext';
-import { SliderNumberRow, VectorSliderFields } from './EditorSliderControls';
+import { SliderNumberRow, VectorSliderFields, NumberDraftInput } from './EditorSliderControls';
 
 interface PartState {
   shape: LightShape;
@@ -132,7 +132,11 @@ interface Props {
   haEntities?: HAEntityOption[];
   defaultSize?: typeof LIGHT_DEFAULT_SIZE;
   defaultNanoleafSize?: typeof NANOLEAF_DEFAULT_SIZE;
+  /** Entity ids used by the other lights; a light is keyed by its entity id, so these are blocked. */
+  existingEntityIds?: string[];
 }
+
+const LIGHT_ENTITY_DOMAINS = ['light', 'switch'];
 
 const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
   open,
@@ -148,9 +152,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
   haEntities = [],
   defaultSize = LIGHT_DEFAULT_SIZE,
   defaultNanoleafSize = NANOLEAF_DEFAULT_SIZE,
+  existingEntityIds,
 }, ref) {
   const t = useTranslation();
   const [entityId, setEntityId] = useState('');
+  const [entityError, setEntityError] = useState('');
   const [label, setLabel] = useState('');
   const [type, setType] = useState<LightType>('toggle');
   const [shape, setShape] = useState<LightShape>('sphere');
@@ -210,6 +216,7 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
   // Populate form when editing, or reset when opening for a new light
   useEffect(() => {
     if (!open) return;
+    setEntityError('');
     if (editLight) {
       const axisFallback = editLight.size?.diameter ?? 0.3;
       const hitboxAxisFallback = editLight.hitbox?.size?.diameter ?? 0.5;
@@ -310,7 +317,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
   const handleSave = useCallback(() => {
     const id = entityId.trim();
     if (!id) {
-      alert(t('common.requiredEntityId'));
+      setEntityError(t('common.requiredEntityId'));
+      return;
+    }
+    if (existingEntityIds?.includes(id)) {
+      setEntityError(t('editor.entityDuplicate'));
       return;
     }
 
@@ -362,7 +373,7 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
     }
 
     onSave(cfg);
-  }, [editLight, entityId, label, type, shape, diameter, width, height, depth, position, rotation, scale, fixtureStyle, touchZone, showTouchIcon, touchOpacity, warmth, brightness, doubleTapEntityId, onSave, useCustomHitbox, multiPart, parts, hbShape, hbDiameter, hbWidth, hbHeight, hbDepth, hbPosX, hbPosY, hbPosZ, hbRotation, hbScale, t]);
+  }, [editLight, entityId, label, type, shape, diameter, width, height, depth, position, rotation, scale, fixtureStyle, touchZone, showTouchIcon, touchOpacity, warmth, brightness, doubleTapEntityId, onSave, useCustomHitbox, multiPart, parts, hbShape, hbDiameter, hbWidth, hbHeight, hbDepth, hbPosX, hbPosY, hbPosZ, hbRotation, hbScale, t, existingEntityIds]);
 
   const handlePosChange = useCallback(
     (axis: 'x' | 'y' | 'z', value: number) => {
@@ -436,12 +447,14 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
           <label className="field-label">{t('form.entityId')}</label>
           <EntityPicker
             value={entityId}
-            onChange={setEntityId}
+            onChange={(value) => { setEntityId(value); setEntityError(''); }}
             onSelect={(e) => { if (!label.trim() && e.friendly_name) setLabel(e.friendly_name); }}
             placeholder="light.salon"
             entities={haEntities}
+            domains={LIGHT_ENTITY_DOMAINS}
             className="field-input"
           />
+          {entityError && <span className="field-error" role="alert">{entityError}</span>}
         </div>
         <div className="field-group">
           <label className="field-label">{t('form.labelDisplayName')}</label>
@@ -715,12 +728,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
                         value={part[key]}
                         onChange={(e) => updatePart(idx, { [key]: parseFloat(e.target.value) })}
                       />
-                      <input
-                        type="number"
+                      <NumberDraftInput
                         className="pos-num"
                         step={0.01}
                         value={part[key]}
-                        onChange={(e) => updatePart(idx, { [key]: parseFloat(e.target.value) || 0 })}
+                        onValueChange={(v) => updatePart(idx, { [key]: v })}
                       />
                     </div>
                   );
@@ -936,12 +948,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
                     value={value}
                     onChange={(e) => setter(parseFloat(e.target.value))}
                   />
-                  <input
-                    type="number"
+                  <NumberDraftInput
                     className="pos-num"
                     step={0.01}
                     value={value}
-                    onChange={(e) => setter(parseFloat(e.target.value) || 0)}
+                    onValueChange={(v) => setter(v)}
                   />
                 </div>
               );
@@ -995,12 +1006,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
                 value={position[babylonAxis]}
                 onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value))}
               />
-              <input
-                type="number"
+              <NumberDraftInput
                 className="pos-num"
                 step={0.01}
                 value={position[babylonAxis]}
-                onChange={(e) => handlePosChange(babylonAxis, parseFloat(e.target.value) || 0)}
+                onValueChange={(v) => handlePosChange(babylonAxis, v)}
               />
             </div>
           );

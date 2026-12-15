@@ -50,6 +50,9 @@ import {
 import { deleteModelObjectAsset, getConfig, getModelBlob, getModelObjectBlob, updateConfig, uploadModelObject } from '../../services/configApi';
 import { getSetting, updateSettings } from '../../services/settingsStore';
 import { getEntityCache, setEntityCache } from '../../services/entityCache';
+import { getSharedPin, getSharedRevision, hasPendingSharedChanges, isSharedEnabled, joinedSharedInstallation, loadLatestShared, onSharedStatus, publishShared, type SharedStatus } from '../../services/sharedStore';
+import { ensureSharedModel } from '../../services/sharedStore';
+import { SceneLoaderFlags } from '@babylonjs/core/Loading/sceneLoaderFlags.js';
 import type { HAEntityOption } from '../../components/EntityPicker';
 import LightList from '../../components/LightList';
 import BlenderLightSettings from '../../components/BlenderLightSettings';
@@ -110,8 +113,19 @@ import './ConfigEditor.css';
 type ActiveGizmo = PositionGizmo | RotationGizmo | ScaleGizmo;
 type EditorTransformMode = ModelObjectEditMode;
 type RoomVirtualWallEndpoint = { wallIndex: number; endpoint: 'start' | 'end' };
+type EditorPanel = 'light' | 'display' | 'blind' | 'wall' | 'smartDevice' | 'tube' | 'room';
+type ToastAction = { label: string; run: () => void };
 
 const TRANSFORM_MODES: EditorTransformMode[] = ['move', 'rotate', 'scale'];
+const UNDO_TOAST_MS = 6000;
+
+/** Re-insert a removed list item at its old index, unless an item with the same key is back already. */
+function reinsertAt<T>(list: T[], item: T, index: number, key: (entry: T) => string): T[] | null {
+  if (list.some((entry) => key(entry) === key(item))) return null;
+  const next = [...list];
+  next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
+  return next;
+}
 const DEFAULT_EDITOR_SIZES = sceneRelativeDefaults(10);
 const NANOLEAF_PANEL_COORDS: Array<[number, number]> = [
   [0, 0],
@@ -364,14 +378,39 @@ export default function ConfigEditor() {
   const [haAreaSyncStatus, setHaAreaSyncStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [lights, setLights] = useState<LightConfig[]>([]);
   const [lightGroups, setLightGroups] = useState<LightGroup[]>([]);
+  const lightGroupsRef = useRef(lightGroups);
+  lightGroupsRef.current = lightGroups;
   const [editIdx, setEditIdx] = useState<number | null>(null);
-  const [panelOpen, setPanelOpen] = useState(false);
+  // Only one edit form may be open at a time; the per-form flags below are derived from it.
+  const [activePanel, setActivePanel] = useState<EditorPanel | null>(null);
+  const activePanelRef = useRef(activePanel);
+  activePanelRef.current = activePanel;
+  const setPanelFlag = useCallback((panel: EditorPanel, open: boolean) => {
+    setActivePanel((prev) => (open ? panel : prev === panel ? null : prev));
+  }, []);
+  const panelOpen = activePanel === 'light';
+  const setPanelOpen = useCallback((open: boolean) => setPanelFlag('light', open), [setPanelFlag]);
   const [placingMode, setPlacingMode] = useState(false);
   const [position, setPosition] = useState<LightPosition>({ x: 0, y: 2.5, z: 0 });
-  const [coordText, setCoordText] = useState(() => t('editor.coordEmpty'));
+  // The coordinate readout is written directly from the per-frame pointer pick (no re-render).
+  const coordRef = useRef<HTMLDivElement>(null);
+  // Set view of modelMeshesRef for pick predicates, rebuilt whenever the array is replaced.
+  const modelMeshSetCacheRef = useRef<{ source: AbstractMesh[] | null; set: Set<AbstractMesh> }>({ source: null, set: new Set() });
+  const getModelMeshSet = useCallback((): Set<AbstractMesh> => {
+    const cache = modelMeshSetCacheRef.current;
+    if (cache.source !== modelMeshesRef.current) {
+      cache.source = modelMeshesRef.current;
+      cache.set = new Set(modelMeshesRef.current);
+    }
+    return cache.set;
+  }, []);
   const [toastMsg, setToastMsg] = useState('');
   const [toastVisible, setToastVisible] = useState(false);
+  const [toastAction, setToastAction] = useState<ToastAction | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [showTextures, setShowTextures] = useState(() => getSetting('render').showTextures);
+  // Visible model load state. The model load step may report progress as percent 0 to 100.
+  const [modelLoadState, setModelLoadState] = useState<{ phase: 'loading' | 'ready' | 'error'; percent?: number; message?: string }>({ phase: 'loading' });
 
   // Editor mode: placed entities, light blockers, tubes, or imported model objects
   const [editorMode, setEditorMode] = useState<'lights' | 'blinds' | 'displays' | 'walls' | 'smartDevices' | 'tubes' | 'rooms' | 'modelObjects'>('lights');
@@ -387,12 +426,14 @@ export default function ConfigEditor() {
   const modelObjectOverridesRef = useRef<ModelObjectOverride[]>([]);
   const importedModelObjectsRef = useRef<ImportedModelObjectConfig[]>([]);
   const modelObjectPersistTimerRef = useRef<number | null>(null);
+  const pendingAssetDeletesRef = useRef(new Map<string, number>());
 
   // Display state
   const displayMeshMapRef = useRef<DisplayMeshMap>({});
   const [displays, setDisplays] = useState<DisplayConfig[]>([]);
   const [displayEditIdx, setDisplayEditIdx] = useState<number | null>(null);
-  const [displayPanelOpen, setDisplayPanelOpen] = useState(false);
+  const displayPanelOpen = activePanel === 'display';
+  const setDisplayPanelOpen = useCallback((open: boolean) => setPanelFlag('display', open), [setPanelFlag]);
   const [displayNormal, setDisplayNormal] = useState<LightPosition>({ x: 0, y: 0, z: 1 });
   const displaysRef = useRef(displays);
   displaysRef.current = displays;
@@ -408,7 +449,8 @@ export default function ConfigEditor() {
   const blindMeshMapRef = useRef<BlindMeshMap>({});
   const [blinds, setBlinds] = useState<BlindConfig[]>([]);
   const [blindEditIdx, setBlindEditIdx] = useState<number | null>(null);
-  const [blindPanelOpen, setBlindPanelOpen] = useState(false);
+  const blindPanelOpen = activePanel === 'blind';
+  const setBlindPanelOpen = useCallback((open: boolean) => setPanelFlag('blind', open), [setPanelFlag]);
   const blindPanelOpenRef = useRef(blindPanelOpen);
   blindPanelOpenRef.current = blindPanelOpen;
   const blindsRef = useRef(blinds);
@@ -419,7 +461,8 @@ export default function ConfigEditor() {
   // Shadow wall state
   const [shadowWalls, setShadowWalls] = useState<ShadowWallConfig[]>([]);
   const [wallEditIdx, setWallEditIdx] = useState<number | null>(null);
-  const [wallPanelOpen, setWallPanelOpen] = useState(false);
+  const wallPanelOpen = activePanel === 'wall';
+  const setWallPanelOpen = useCallback((open: boolean) => setPanelFlag('wall', open), [setPanelFlag]);
   const wallPanelOpenRef = useRef(wallPanelOpen);
   wallPanelOpenRef.current = wallPanelOpen;
   const shadowWallsRef = useRef(shadowWalls);
@@ -435,7 +478,8 @@ export default function ConfigEditor() {
   const smartDevicesRef = useRef(smartDevices);
   smartDevicesRef.current = smartDevices;
   const [smartDeviceEditIdx, setSmartDeviceEditIdx] = useState<number | null>(null);
-  const [smartDevicePanelOpen, setSmartDevicePanelOpen] = useState(false);
+  const smartDevicePanelOpen = activePanel === 'smartDevice';
+  const setSmartDevicePanelOpen = useCallback((open: boolean) => setPanelFlag('smartDevice', open), [setPanelFlag]);
   const smartDevicePanelOpenRef = useRef(smartDevicePanelOpen);
   smartDevicePanelOpenRef.current = smartDevicePanelOpen;
   const smartDevicePreviewInfoRef = useRef<SmartDevicePreviewInfo>({ group: 'other', type: 'generic', rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } });
@@ -447,7 +491,8 @@ export default function ConfigEditor() {
   const tubeMeshMapRef = useRef<TubeMap>({});
   const [tubes, setTubes] = useState<TubeConfig[]>([]);
   const [tubeEditIdx, setTubeEditIdx] = useState<number | null>(null);
-  const [tubePanelOpen, setTubePanelOpen] = useState(false);
+  const tubePanelOpen = activePanel === 'tube';
+  const setTubePanelOpen = useCallback((open: boolean) => setPanelFlag('tube', open), [setPanelFlag]);
   const tubePanelOpenRef = useRef(tubePanelOpen);
   tubePanelOpenRef.current = tubePanelOpen;
   const tubesRef = useRef(tubes);
@@ -462,7 +507,8 @@ export default function ConfigEditor() {
   const [roomEditIdx, setRoomEditIdx] = useState<number | null>(null);
   const roomEditIdxRef = useRef(roomEditIdx);
   roomEditIdxRef.current = roomEditIdx;
-  const [roomPanelOpen, setRoomPanelOpen] = useState(false);
+  const roomPanelOpen = activePanel === 'room';
+  const setRoomPanelOpen = useCallback((open: boolean) => setPanelFlag('room', open), [setPanelFlag]);
   const roomPanelOpenRef = useRef(roomPanelOpen);
   roomPanelOpenRef.current = roomPanelOpen;
   const [roomDraft, setRoomDraft] = useState<RoomConfig | null>(null);
@@ -518,6 +564,11 @@ export default function ConfigEditor() {
   const handleCancelRoomSplitRef = useRef<() => void>(() => {});
 
   const overlappingRoomIds = useMemo(() => findOverlappingRoomIds(rooms), [rooms]);
+  // Entity ids of every light except the one in the form; LightForm blocks saving a duplicate.
+  const otherLightEntityIds = useMemo(
+    () => lights.filter((_, i) => i !== editIdx).map((light) => light.entityId),
+    [editIdx, lights],
+  );
 
   const placedEntityIds = useMemo(() => {
     const ids = new Set<string>();
@@ -607,11 +658,48 @@ export default function ConfigEditor() {
     }
   }, [editorDefaultSizes]);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, opts?: { action?: ToastAction; durationMs?: number }) => {
+    // A newer toast replaces the older one; the old timer must not hide it early.
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToastMsg(msg);
+    setToastAction(opts?.action ?? null);
     setToastVisible(true);
-    setTimeout(() => setToastVisible(false), 2000);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastVisible(false);
+      setToastAction(null);
+    }, opts?.durationMs ?? 2000);
   }, []);
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+  const offerUndo = useCallback((msg: string, restore: () => void) => {
+    showToast(msg, { action: { label: t('editor.undo'), run: restore }, durationMs: UNDO_TOAST_MS });
+  }, [showToast, t]);
+
+  // Shared installation: local saves are published about 1.5 s later by the shared store.
+  // Show the real result of that publish instead of claiming a server sync on save.
+  const sharedWritable = isSharedEnabled() && !!getSharedPin();
+  // Only browsers that take part in a shared installation get the status line; a standalone
+  // browser without PIN and without any shared version just keeps its local copy.
+  const sharedOn = isSharedEnabled() && (sharedWritable || getSharedRevision() > 0 || joinedSharedInstallation());
+  const [sharedStatus, setSharedStatus] = useState<SharedStatus | null>(null);
+  const [sharedPending, setSharedPending] = useState<'none' | 'publishing' | 'unpublished'>('none');
+  const [sharedBusy, setSharedBusy] = useState(false);
+  useEffect(() => onSharedStatus((status) => {
+    setSharedStatus(status);
+    setSharedPending(hasPendingSharedChanges() ? 'unpublished' : 'none');
+  }), []);
+  useEffect(() => {
+    if (!sharedWritable || !hasPendingSharedChanges()) return;
+    setSharedStatus(null);
+    setSharedPending('publishing');
+    // If no publish result arrives (no timer was scheduled), fall back to a neutral hint.
+    const timer = window.setTimeout(() => {
+      setSharedPending((prev) => (prev === 'publishing' ? (hasPendingSharedChanges() ? 'unpublished' : 'none') : prev));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [sharedWritable, lights, lightGroups, blinds, displays, shadowWalls, smartDevices, tubes, rooms, modelObjects]);
 
   const handleSyncHAAreas = useCallback(async (silent = false) => {
     const { mode, haSettings } = getSetting('connection');
@@ -703,6 +791,8 @@ export default function ConfigEditor() {
       importedModelObjectsRef.current = objects;
       syncModelObjectList(objects);
 
+      // Labels of objects that could not be loaded, so the caller can report them once.
+      const failed: string[] = [];
       for (const object of objects) {
         const blob = await getModelObjectBlob(object.id);
         if (!blob) continue;
@@ -715,8 +805,10 @@ export default function ConfigEditor() {
           modelObjectMeshesRef.current[object.id] = loaded.root;
         } catch (error) {
           console.warn('[Editor] Failed to load imported object:', object.fileName, error);
+          failed.push(object.label || object.fileName);
         }
       }
+      return failed;
     },
     [disposeImportedObjects, syncModelObjectList],
   );
@@ -940,9 +1032,17 @@ export default function ConfigEditor() {
       delete importedObjectResultsRef.current[selected.id];
     }
     delete modelObjectMeshesRef.current[selected.id];
-    await deleteModelObjectAsset(selected.id).catch(() => {});
+    // The stored file is removed only once the undo window has passed.
+    const pendingTimers = pendingAssetDeletesRef.current;
+    const oldTimer = pendingTimers.get(selected.id);
+    if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+    pendingTimers.set(selected.id, window.setTimeout(() => {
+      pendingTimers.delete(selected.id);
+      void deleteModelObjectAsset(selected.id).catch(() => {});
+    }, UNDO_TOAST_MS));
 
     const cfg = getConfig();
+    const removedIdx = (cfg.model?.importedObjects ?? []).findIndex((object) => object.id === selected.id);
     const updatedObjects = (cfg.model?.importedObjects ?? []).filter((object) => object.id !== selected.id);
     importedModelObjectsRef.current = updatedObjects;
     updateConfig({
@@ -956,8 +1056,54 @@ export default function ConfigEditor() {
     syncModelObjectList(updatedObjects);
     setSelectedModelObjectId(null);
     setSelectedModelObjectTransform(null);
-    showToast(t('modelObjects.deletedToast'));
-  }, [selectedModelObjectId, showToast, syncModelObjectList, t]);
+    offerUndo(t('modelObjects.deletedToast'), () => {
+      const timer = pendingTimers.get(selected.id);
+      if (timer === undefined) return; // asset already gone
+      const scene = sceneCtxRef.current?.scene;
+      if (!scene) return;
+      window.clearTimeout(timer);
+      pendingTimers.delete(selected.id);
+      void (async () => {
+        try {
+          const blob = await getModelObjectBlob(selected.id);
+          if (!blob) throw new Error('missing asset');
+          const loaded = await loadImportedObject(scene, blob, selected, {
+            parent: entityScaleRootRef.current ?? undefined,
+            editor: true,
+          });
+          importedObjectResultsRef.current[selected.id] = loaded;
+          modelObjectMeshesRef.current[selected.id] = loaded.root;
+          const current = getConfig();
+          const restored = reinsertAt(current.model?.importedObjects ?? [], selected, removedIdx, (object) => object.id)
+            ?? (current.model?.importedObjects ?? []);
+          importedModelObjectsRef.current = restored;
+          updateConfig({
+            model: {
+              ...current.model,
+              scale: getModelScale(current.model),
+              objectOverrides: current.model?.objectOverrides ?? [],
+              importedObjects: restored,
+            },
+          });
+          syncModelObjectList(restored);
+          showToast(t('editor.restored'));
+        } catch (error) {
+          console.error('[Editor] Failed to restore model object:', error);
+          void deleteModelObjectAsset(selected.id).catch(() => {});
+          showToast(t('editor.restoreFailed'));
+        }
+      })();
+    });
+  }, [offerUndo, selectedModelObjectId, showToast, syncModelObjectList, t]);
+  // Leaving the editor ends every undo window: delete the files that are still pending.
+  useEffect(() => () => {
+    const pending = pendingAssetDeletesRef.current;
+    for (const [id, timer] of pending) {
+      window.clearTimeout(timer);
+      void deleteModelObjectAsset(id).catch(() => {});
+    }
+    pending.clear();
+  }, []);
 
   const handleModelObjectTransformChange = useCallback((transform: Required<ModelObjectTransform>) => {
     if (!selectedModelObjectId) return;
@@ -2035,6 +2181,22 @@ export default function ConfigEditor() {
     sceneCtxRef.current = ctx;
 
     async function init() {
+      // The editor shows its own loading state instead of Babylon's branded screen.
+      SceneLoaderFlags.ShowLoadingScreen = false;
+      // Phone pages start without the shared 3D model: fetch a changed one now
+      // (with progress), before the config and the model are read.
+      let downloaded = false;
+      try {
+        await ensureSharedModel(fraction => {
+          downloaded = true;
+          if (!disposed && fraction !== null) setModelLoadState({ phase: 'loading', percent: fraction * 100 });
+        });
+      } catch (err) {
+        // A failed shared download falls back to the locally stored model below.
+        console.warn('[Editor] Shared model update failed', err);
+      }
+      if (disposed) return;
+      if (downloaded) setModelLoadState({ phase: 'loading' });
       // Load config
       try {
         const config = await getConfig();
@@ -2130,21 +2292,28 @@ export default function ConfigEditor() {
           tubeMeshMapRef.current[tc.id] = createTubeMeshes(ctx.scene, tc, null, entityScaleRootRef.current ?? undefined);
         }
         renderMockupLabels(tubeMeshMapRef.current);
-        await loadImportedObjectsIntoScene(importedModelObjectsRef.current, ctx.scene);
+        const failedObjects = await loadImportedObjectsIntoScene(importedModelObjectsRef.current, ctx.scene);
+        if (disposed) return;
+        setModelLoadState({ phase: 'ready' });
+        if (failedObjects.length) showToast(t('editor.importedObjectsFailed', { objects: failedObjects.join(', ') }), { durationMs: 6000 });
       } catch (e) {
-        if (!disposed) console.warn('[Editor] Init error:', e);
+        if (!disposed) {
+          console.warn('[Editor] Init error:', e);
+          setModelLoadState({ phase: 'error', message: e instanceof Error ? e.message : String(e) });
+        }
       }
     }
 
     // Pointer move — coordinate readout
     let hoveredRoomId: string | null = null;
+    let cancelPointerMoveFrame = () => {};
     let pointerDownPos: { x: number; y: number } | null = null;
     const DRAG_THRESHOLD = 6; // pixels — beyond this it's a rotation, not a click
     const pickRoomSplitPoint = (offsetX: number, offsetY: number): Vector3 | null => {
       const modelPick = ctx.scene.pick(
         offsetX,
         offsetY,
-        (mesh) => modelMeshesRef.current.includes(mesh),
+        (mesh) => getModelMeshSet().has(mesh),
       );
       if (modelPick?.hit && modelPick.pickedPoint) return modelPick.pickedPoint;
       const zonePick = ctx.scene.pick(
@@ -2241,22 +2410,41 @@ export default function ConfigEditor() {
     canvas.addEventListener('pointermove', handleRoomSplitPointerMove, true);
     canvas.addEventListener('pointerdown', handleRoomSplitPointerDown, true);
 
-    ctx.scene.onPointerMove = (evt, pick) => {
-      if (pick.hit && pick.pickedPoint) {
-        const p = worldToConfigPosition(pick.pickedPoint, modelScaleRef.current);
-        setCoordText(`x: ${p.x.toFixed(2)}  z: ${p.y.toFixed(2)}  y: ${p.z.toFixed(2)}`);
-        if ((placingModeRef.current || roomVirtualWallDrawingRef.current || roomSplitDrawingRef.current) && canvas) canvas.style.cursor = 'crosshair';
+    // Babylon's own move pick only tests meshes with pointer move events and would never hit
+    // the model here, while still running its predicate on every mesh. Skip it and run one
+    // explicit model pick per animation frame instead.
+    ctx.scene.skipPointerMovePicking = true;
+    let pendingMove: { x: number; y: number; buttons: number } | null = null;
+    let moveFrame: number | null = null;
+    ctx.scene.onPointerMove = (evt) => {
+      pendingMove = { x: evt.offsetX, y: evt.offsetY, buttons: evt.buttons };
+      if (moveFrame === null) moveFrame = requestAnimationFrame(handlePointerMoveFrame);
+    };
+    cancelPointerMoveFrame = () => {
+      if (moveFrame !== null) cancelAnimationFrame(moveFrame);
+      moveFrame = null;
+    };
+    function handlePointerMoveFrame() {
+      moveFrame = null;
+      const evt = pendingMove;
+      pendingMove = null;
+      if (!evt || disposed) return;
+      const drawing = placingModeRef.current || roomVirtualWallDrawingRef.current || roomSplitDrawingRef.current;
+      // While the camera is dragged nothing below needs a pick.
+      if (evt.buttons !== 0 && !drawing) return;
+      const modelMeshSet = getModelMeshSet();
+      const modelPick = ctx.scene.pick(evt.x, evt.y, (mesh) => modelMeshSet.has(mesh));
+      if (modelPick?.hit && modelPick.pickedPoint) {
+        const p = worldToConfigPosition(modelPick.pickedPoint, modelScaleRef.current);
+        if (coordRef.current) coordRef.current.textContent = `x: ${p.x.toFixed(2)}  z: ${p.y.toFixed(2)}  y: ${p.z.toFixed(2)}`;
+        if (drawing && canvas) canvas.style.cursor = 'crosshair';
       } else {
-        setCoordText(t('editor.coordEmpty'));
-        if (!placingModeRef.current && !roomVirtualWallDrawingRef.current && !roomSplitDrawingRef.current && canvas) canvas.style.cursor = 'default';
+        if (coordRef.current) coordRef.current.textContent = t('editor.coordEmpty');
+        if (!drawing && canvas) canvas.style.cursor = 'default';
       }
 
       if (roomVirtualWallDrawingRef.current && roomVirtualWallDraftStartRef.current) {
-        const wallPick = ctx.scene.pick(
-          evt.offsetX,
-          evt.offsetY,
-          (mesh) => modelMeshesRef.current.includes(mesh),
-        );
+        const wallPick = modelPick;
         if (wallPick?.hit && wallPick.pickedPoint) {
           const localEnd = worldPointToRoomLocal(
             wallPick.pickedPoint,
@@ -2271,8 +2459,8 @@ export default function ConfigEditor() {
 
       const roomHoverPick = editorModeRef.current === 'rooms' && !roomPanelOpenRef.current
         ? ctx.scene.pick(
-          evt.offsetX,
-          evt.offsetY,
+          evt.x,
+          evt.y,
           (mesh) => Boolean(mesh.metadata?.roomId) && !mesh.metadata?.roomLabel,
         )
         : null;
@@ -2284,8 +2472,8 @@ export default function ConfigEditor() {
         hoveredRoomId = nextRoomId;
         setRoomZoneLabelVisibility(roomZoneMeshMapRef.current, hoveredRoomId);
       }
-      if (!placingModeRef.current && !roomVirtualWallDrawingRef.current && !roomSplitDrawingRef.current && canvas && hoveredRoomId) canvas.style.cursor = 'pointer';
-    };
+      if (!drawing && canvas && hoveredRoomId) canvas.style.cursor = 'pointer';
+    }
 
     // Click to place or click light/display mesh to edit
     ctx.scene.onPointerDown = (evt, pick) => {
@@ -2295,7 +2483,7 @@ export default function ConfigEditor() {
         const wallPick = ctx.scene.pick(
           evt.offsetX,
           evt.offsetY,
-          (mesh) => modelMeshesRef.current.includes(mesh),
+          (mesh) => getModelMeshSet().has(mesh),
         );
         if (!wallPick.hit || !wallPick.pickedPoint) return;
         const localPoint = worldPointToRoomLocal(
@@ -2348,7 +2536,7 @@ export default function ConfigEditor() {
           evt.offsetX,
           evt.offsetY,
           (mesh) => roomPanelOpenRef.current
-            ? modelMeshesRef.current.includes(mesh)
+            ? getModelMeshSet().has(mesh)
             : !mesh.metadata?.previewTarget,
         );
         if (!placePick.hit || !placePick.pickedPoint) return;
@@ -2676,6 +2864,7 @@ export default function ConfigEditor() {
 
     return () => {
       disposed = true;
+      cancelPointerMoveFrame();
       canvas.removeEventListener('pointermove', handleRoomSplitPointerMove, true);
       canvas.removeEventListener('pointerdown', handleRoomSplitPointerDown, true);
       Object.keys(meshMapRef.current).forEach((id) =>
@@ -2893,22 +3082,42 @@ export default function ConfigEditor() {
     [panelOpen, position, updatePreviewMesh],
   );
 
+  // Close whichever other form is open (with its own cleanup) before a new one opens.
+  const closeOtherPanel = useCallback((next: EditorPanel) => {
+    const current = activePanelRef.current;
+    if (!current || current === next) return;
+    const closers: Record<EditorPanel, { current: () => void }> = {
+      light: handleClosePanelRef,
+      display: handleCloseDisplayPanelRef,
+      blind: handleCloseBlindPanelRef,
+      wall: handleCloseWallPanelRef,
+      smartDevice: handleCloseSmartDevicePanelRef,
+      tube: handleCloseTubePanelRef,
+      room: handleCloseRoomPanelRef,
+    };
+    closers[current].current();
+  }, []);
+
   // Open panel for new light
   const handleAddLight = useCallback(() => {
+    closeOtherPanel('light');
     setEditIdx(null);
     setPosition({ x: 0, y: 2.5, z: 0 });
     posUndoStackRef.current = [];
     setPanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setPanelOpen]);
 
   // Edit existing light
   const handleEditLight = useCallback(
-    (idx: number) => {
+    (idx: number, cfgOverride?: LightConfig) => {
+      // cfgOverride lets a caller open a light it has just added before `lights` re-renders.
+      const cfg = cfgOverride ?? lights[idx];
+      if (!cfg) return;
+      closeOtherPanel('light');
       // Hide any previously visible hitbox
       for (const entry of Object.values(meshMapRef.current)) {
         if (entry.hitboxMesh) entry.hitboxMesh.visibility = 0;
       }
-      const cfg = lights[idx];
       // Show hitbox for the light being edited
       const entry = meshMapRef.current[cfg.entityId];
       if (entry?.hitboxMesh) {
@@ -2919,7 +3128,7 @@ export default function ConfigEditor() {
       posUndoStackRef.current = [];
       setPanelOpen(true);
     },
-    [lights],
+    [closeOtherPanel, lights, setPanelOpen],
   );
 
   // Ref so Babylon callbacks can call handleEditLight
@@ -2931,24 +3140,44 @@ export default function ConfigEditor() {
     async (idx: number) => {
       const scene = sceneCtxRef.current?.scene;
       if (!scene) return;
-      const id = lights[idx].entityId;
+      const removed = lights[idx];
+      if (!removed) return;
+      // Keep the open form pointed at the same light: close it if that light goes, shift it otherwise.
+      if (editIdx === idx) handleClosePanelRef.current();
+      else if (editIdx !== null && editIdx > idx) setEditIdx(editIdx - 1);
+      const id = removed.entityId;
       removeLightMesh(meshMapRef.current, id);
       const updated = lights.filter((_, i) => i !== idx);
       setLights(updated);
+      lightsRef.current = updated;
       rebuildAllMeshes(scene, meshMapRef.current, updated, {
         parent: entityScaleRootRef.current ?? undefined,
         sceneScale: modelScaleRef.current,
       });
 
+      const restore = () => {
+        const restored = reinsertAt(lightsRef.current, removed, idx, (light) => light.entityId);
+        const currentScene = sceneCtxRef.current?.scene;
+        if (!restored || !currentScene) return;
+        setEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+        setLights(restored);
+        lightsRef.current = restored;
+        rebuildAllMeshes(currentScene, meshMapRef.current, restored, {
+          parent: entityScaleRootRef.current ?? undefined,
+          sceneScale: modelScaleRef.current,
+        });
+        updateConfig({ lights: restored });
+        showToast(t('editor.restored'));
+      };
       try {
         await updateConfig({ lights: updated });
-        showToast(t('editor.lightDeletedSynced'));
+        offerUndo(t('editor.lightDeleted'), restore);
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.lightDeletedLocal'));
       }
     },
-    [lights, showToast],
+    [editIdx, lights, offerUndo, showToast, t],
   );
 
   // Duplicate light
@@ -2957,9 +3186,13 @@ export default function ConfigEditor() {
       const scene = sceneCtxRef.current?.scene;
       if (!scene) return;
       const src = lights[idx];
+      // Lights are keyed by entityId (mesh map); every copy needs its own placeholder id.
+      const takenIds = new Set(lights.map((light) => light.entityId));
+      let copyId = `${src.entityId}_copy`;
+      for (let n = 2; takenIds.has(copyId); n++) copyId = `${src.entityId}_copy${n}`;
       const copy: LightConfig = {
         ...src,
-        entityId: src.entityId + '_copy',
+        entityId: copyId,
         label: (src.label || src.entityId) + t('editor.copySuffix'),
         position: {
           x: src.position.x + 0.3,
@@ -2976,13 +3209,15 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ lights: updated });
-        showToast(t('editor.lightDuplicatedSynced'));
+        showToast(t('editor.lightDuplicated'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.lightDuplicatedLocal'));
       }
+      // Open the copy so its placeholder entity is replaced right away.
+      handleEditLight(updated.length - 1, copy);
     },
-    [lights, showToast],
+    [handleEditLight, lights, showToast, t],
   );
 
   // Reorder light in list
@@ -3057,19 +3292,40 @@ export default function ConfigEditor() {
 
   const handleDeleteGroup = useCallback(
     async (groupId: string) => {
+      const groupIdx = lightGroups.findIndex((g) => g.id === groupId);
+      const removedGroup = lightGroups[groupIdx];
+      const memberIds = new Set(lights.filter((l) => l.group === groupId).map((l) => l.entityId));
       const updatedGroups = lightGroups.filter((g) => g.id !== groupId);
       const updatedLights = lights.map((l) =>
         l.group === groupId ? { ...l, group: undefined } : l,
       );
       setLightGroups(updatedGroups);
+      lightGroupsRef.current = updatedGroups;
       setLights(updatedLights);
+      lightsRef.current = updatedLights;
       try {
         await updateConfig({ lights: updatedLights, lightGroups: updatedGroups });
       } catch (e) {
         console.error('[Config] Delete group save failed:', e);
+        return;
       }
+      if (!removedGroup) return;
+      offerUndo(t('editor.groupDeleted'), () => {
+        const restoredGroups = reinsertAt(lightGroupsRef.current, removedGroup, groupIdx, (g) => g.id);
+        if (!restoredGroups) return;
+        // Members that were not moved elsewhere in the meantime go back into the group.
+        const restoredLights = lightsRef.current.map((l) =>
+          memberIds.has(l.entityId) && !l.group ? { ...l, group: groupId } : l,
+        );
+        setLightGroups(restoredGroups);
+        lightGroupsRef.current = restoredGroups;
+        setLights(restoredLights);
+        lightsRef.current = restoredLights;
+        updateConfig({ lights: restoredLights, lightGroups: restoredGroups });
+        showToast(t('editor.restored'));
+      });
     },
-    [lights, lightGroups],
+    [lights, lightGroups, offerUndo, showToast, t],
   );
 
   // Close panel
@@ -3110,7 +3366,7 @@ export default function ConfigEditor() {
       // Auto-save to server
       try {
         await updateConfig({ lights: updated });
-        showToast(t('editor.lightSavedSynced'));
+        showToast(t('editor.lightSaved'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.lightSavedLocal'));
@@ -3122,16 +3378,19 @@ export default function ConfigEditor() {
   // --- Display handlers ---
 
   const handleAddDisplay = useCallback(() => {
+    closeOtherPanel('display');
     setDisplayEditIdx(null);
     setPosition({ x: 0, y: 1.5, z: 0 });
     setDisplayNormal({ x: 0, y: 0, z: 1 });
     posUndoStackRef.current = [];
     setDisplayPanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setDisplayPanelOpen]);
 
   const handleEditDisplay = useCallback(
     (idx: number) => {
       const cfg = displays[idx];
+      if (!cfg) return;
+      closeOtherPanel('display');
       setDisplayEditIdx(idx);
       setPosition(cfg.position);
       setDisplayNormal(cfg.normal);
@@ -3141,7 +3400,7 @@ export default function ConfigEditor() {
       const entry = displayMeshMapRef.current[cfg.id];
       if (entry) showDisplayOutline(entry.plane);
     },
-    [displays, showDisplayOutline],
+    [closeOtherPanel, displays, setDisplayPanelOpen, showDisplayOutline],
   );
 
   const handleEditDisplayRef = useRef(handleEditDisplay);
@@ -3151,20 +3410,40 @@ export default function ConfigEditor() {
     async (idx: number) => {
       const scene = sceneCtxRef.current?.scene;
       if (!scene) return;
-      const id = displays[idx].id;
+      const removed = displays[idx];
+      if (!removed) return;
+      // Close the form first if it edits this display (it restores the original mesh, removed below).
+      if (displayEditIdx === idx) handleCloseDisplayPanelRef.current();
+      else if (displayEditIdx !== null && displayEditIdx > idx) setDisplayEditIdx(displayEditIdx - 1);
+      const id = removed.id;
       removeDisplayMesh(displayMeshMapRef.current, id);
       const updated = displays.filter((_, i) => i !== idx);
       setDisplays(updated);
+      displaysRef.current = updated;
 
+      const restore = () => {
+        const restored = reinsertAt(displaysRef.current, removed, idx, (display) => display.id);
+        const currentScene = sceneCtxRef.current?.scene;
+        if (!restored || !currentScene) return;
+        setDisplayEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+        setDisplays(restored);
+        displaysRef.current = restored;
+        const entry = createDisplayMesh(currentScene, removed, entityScaleRootRef.current ?? undefined);
+        entry.plane.isPickable = true;
+        displayMeshMapRef.current[removed.id] = entry;
+        updateDisplayTexture(entry, buildMockupStates(restored));
+        updateConfig({ displays: restored });
+        showToast(t('editor.restored'));
+      };
       try {
         await updateConfig({ displays: updated });
-        showToast(t('editor.displayDeletedSynced'));
+        offerUndo(t('editor.displayDeleted'), restore);
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.displayDeletedLocal'));
       }
     },
-    [displays, showToast],
+    [displayEditIdx, displays, offerUndo, showToast, t],
   );
 
   const handleDuplicateDisplay = useCallback(
@@ -3189,7 +3468,7 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ displays: updated });
-        showToast(t('editor.displayDuplicatedSynced'));
+        showToast(t('editor.displayDuplicated'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.displayDuplicatedLocal'));
@@ -3371,7 +3650,7 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ displays: updated });
-        showToast(t('editor.displaySavedSynced'));
+        showToast(t('editor.displaySaved'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.displaySavedLocal'));
@@ -3395,21 +3674,24 @@ export default function ConfigEditor() {
   }, []);
 
   const handleAddBlind = useCallback(() => {
+    closeOtherPanel('blind');
     setBlindEditIdx(null);
     setPosition({ x: 0, y: 1.5, z: 0 });
     posUndoStackRef.current = [];
     setBlindPanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setBlindPanelOpen]);
 
   const handleEditBlind = useCallback(
     (idx: number) => {
       const cfg = blinds[idx];
+      if (!cfg) return;
+      closeOtherPanel('blind');
       setBlindEditIdx(idx);
       setPosition(cfg.position);
       posUndoStackRef.current = [];
       setBlindPanelOpen(true);
     },
-    [blinds],
+    [blinds, closeOtherPanel, setBlindPanelOpen],
   );
 
   const handleEditBlindRef = useRef(handleEditBlind);
@@ -3417,19 +3699,37 @@ export default function ConfigEditor() {
 
   const handleDeleteBlind = useCallback(
     async (idx: number) => {
-      const id = blinds[idx].id;
+      const removed = blinds[idx];
+      if (!removed) return;
+      // Close the form first if it edits this blind (it restores the original mesh, removed below).
+      if (blindEditIdx === idx) handleCloseBlindPanelRef.current();
+      else if (blindEditIdx !== null && blindEditIdx > idx) setBlindEditIdx(blindEditIdx - 1);
+      const id = removed.id;
       removeBlindMesh(blindMeshMapRef.current, id);
       const updated = blinds.filter((_, i) => i !== idx);
       setBlinds(updated);
+      blindsRef.current = updated;
+
+      const restore = () => {
+        const restored = reinsertAt(blindsRef.current, removed, idx, (blind) => blind.id);
+        const currentScene = sceneCtxRef.current?.scene;
+        if (!restored || !currentScene) return;
+        setBlindEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+        setBlinds(restored);
+        blindsRef.current = restored;
+        blindMeshMapRef.current[removed.id] = createBlindMesh(currentScene, removed, 0, entityScaleRootRef.current ?? undefined);
+        updateConfig({ blinds: restored });
+        showToast(t('editor.restored'));
+      };
       try {
         await updateConfig({ blinds: updated });
-        showToast(t('editor.blindDeletedSynced'));
+        offerUndo(t('editor.blindDeleted'), restore);
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.blindDeletedLocal'));
       }
     },
-    [blinds, showToast],
+    [blindEditIdx, blinds, offerUndo, showToast, t],
   );
 
   const handleDuplicateBlind = useCallback(
@@ -3448,7 +3748,7 @@ export default function ConfigEditor() {
       rebuildAllBlindMeshes(scene, blindMeshMapRef.current, updated, entityScaleRootRef.current ?? undefined);
       try {
         await updateConfig({ blinds: updated });
-        showToast(t('editor.blindDuplicatedSynced'));
+        showToast(t('editor.blindDuplicated'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.blindDuplicatedLocal'));
@@ -3578,7 +3878,7 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ blinds: updated });
-        showToast(t('editor.blindSavedSynced'));
+        showToast(t('editor.blindSaved'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.blindSavedLocal'));
@@ -3598,29 +3898,48 @@ export default function ConfigEditor() {
   }, []);
 
   const handleAddSmartDevice = useCallback(() => {
+    closeOtherPanel('smartDevice');
     setSmartDeviceEditIdx(null);
     setPosition({ x: 0, y: 0.25, z: 0 });
     posUndoStackRef.current = [];
     setSmartDevicePanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setSmartDevicePanelOpen]);
 
   const handleEditSmartDevice = useCallback((idx: number) => {
     const config = smartDevices[idx];
+    if (!config) return;
+    closeOtherPanel('smartDevice');
     setSmartDeviceEditIdx(idx);
     setPosition(config.position);
     posUndoStackRef.current = [];
     setSmartDevicePanelOpen(true);
-  }, [smartDevices]);
+  }, [closeOtherPanel, setSmartDevicePanelOpen, smartDevices]);
   const handleEditSmartDeviceRef = useRef(handleEditSmartDevice);
   handleEditSmartDeviceRef.current = handleEditSmartDevice;
 
   const handleDeleteSmartDevice = useCallback(async (idx: number) => {
-    removeSmartDeviceMesh(smartDeviceMeshMapRef.current, smartDevices[idx].id);
+    const removed = smartDevices[idx];
+    if (!removed) return;
+    // Close the form first if it edits this device (it rebuilds the meshes from the old list).
+    if (smartDeviceEditIdx === idx) handleCloseSmartDevicePanelRef.current();
+    else if (smartDeviceEditIdx !== null && smartDeviceEditIdx > idx) setSmartDeviceEditIdx(smartDeviceEditIdx - 1);
+    removeSmartDeviceMesh(smartDeviceMeshMapRef.current, removed.id);
     const updated = smartDevices.filter((_, index) => index !== idx);
     setSmartDevices(updated);
+    smartDevicesRef.current = updated;
     updateConfig({ smartDevices: updated });
-    showToast(t('editor.smartDeviceDeleted'));
-  }, [showToast, smartDevices, t]);
+    offerUndo(t('editor.smartDeviceDeleted'), () => {
+      const restored = reinsertAt(smartDevicesRef.current, removed, idx, (device) => device.id);
+      const currentScene = sceneCtxRef.current?.scene;
+      if (!restored || !currentScene) return;
+      setSmartDeviceEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+      setSmartDevices(restored);
+      smartDevicesRef.current = restored;
+      smartDeviceMeshMapRef.current[removed.id] = createSmartDeviceMesh(currentScene, removed, entityScaleRootRef.current ?? undefined);
+      updateConfig({ smartDevices: restored });
+      showToast(t('editor.restored'));
+    });
+  }, [offerUndo, showToast, smartDeviceEditIdx, smartDevices, t]);
 
   const handleDuplicateSmartDevice = useCallback(async (idx: number) => {
     const scene = sceneCtxRef.current?.scene;
@@ -3724,36 +4043,54 @@ export default function ConfigEditor() {
   // --- Shadow wall handlers ---
 
   const handleAddWall = useCallback(() => {
+    closeOtherPanel('wall');
     setWallEditIdx(null);
     setPosition({ x: 0, y: 2.6, z: 0 });
     posUndoStackRef.current = [];
     setWallPanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setWallPanelOpen]);
 
   const handleEditWall = useCallback(
     (idx: number) => {
       const cfg = shadowWalls[idx];
+      if (!cfg) return;
+      closeOtherPanel('wall');
       setWallEditIdx(idx);
       setPosition(cfg.position);
       posUndoStackRef.current = [];
       setWallPanelOpen(true);
     },
-    [shadowWalls],
+    [closeOtherPanel, setWallPanelOpen, shadowWalls],
   );
 
   const handleDeleteWall = useCallback(
     async (idx: number) => {
+      const removed = shadowWalls[idx];
+      if (!removed) return;
+      if (wallEditIdx === idx) handleCloseWallPanelRef.current();
+      else if (wallEditIdx !== null && wallEditIdx > idx) setWallEditIdx(wallEditIdx - 1);
       const updated = shadowWalls.filter((_, i) => i !== idx);
       setShadowWalls(updated);
+      shadowWallsRef.current = updated;
+      // Wall editor meshes follow the shadowWalls state through an effect.
+      const restore = () => {
+        const restored = reinsertAt(shadowWallsRef.current, removed, idx, (wall) => wall.id);
+        if (!restored) return;
+        setWallEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+        setShadowWalls(restored);
+        shadowWallsRef.current = restored;
+        updateConfig({ shadowWalls: restored });
+        showToast(t('editor.restored'));
+      };
       try {
         await updateConfig({ shadowWalls: updated });
-        showToast(t('editor.wallDeletedSynced'));
+        offerUndo(t('editor.wallDeleted'), restore);
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.wallDeletedLocal'));
       }
     },
-    [shadowWalls, showToast],
+    [offerUndo, shadowWalls, showToast, t, wallEditIdx],
   );
 
   const handleDuplicateWall = useCallback(
@@ -3770,7 +4107,7 @@ export default function ConfigEditor() {
       setShadowWalls(updated);
       try {
         await updateConfig({ shadowWalls: updated });
-        showToast(t('editor.wallDuplicatedSynced'));
+        showToast(t('editor.wallDuplicated'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.wallDuplicatedLocal'));
@@ -3820,7 +4157,7 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ shadowWalls: updated });
-        showToast(t('editor.wallSavedSynced'));
+        showToast(t('editor.wallSaved'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.wallSavedLocal'));
@@ -3848,6 +4185,7 @@ export default function ConfigEditor() {
   // --- Room handlers ---
 
   const handleAddRoom = useCallback((area?: HAAreaRegistryEntry) => {
+    closeOtherPanel('room');
     handleCancelRoomVirtualWallDrawingRef.current();
     handleCancelRoomSplitRef.current();
     const anchor = { x: 0, y: 0, z: 0 };
@@ -3898,11 +4236,12 @@ export default function ConfigEditor() {
     positionRef.current = anchor;
     posUndoStackRef.current = [];
     setRoomPanelOpen(true);
-  }, [editorDefaultSizes.wall.depth, editorDefaultSizes.wall.width, t]);
+  }, [closeOtherPanel, editorDefaultSizes.wall.depth, editorDefaultSizes.wall.width, setRoomPanelOpen, t]);
 
   const handleEditRoom = useCallback((idx: number) => {
     const room = rooms[idx];
     if (!room) return;
+    closeOtherPanel('room');
     handleCancelRoomVirtualWallDrawingRef.current();
     handleCancelRoomSplitRef.current();
     roomPreviewInfoRef.current = {
@@ -3955,19 +4294,38 @@ export default function ConfigEditor() {
     positionRef.current = room.anchor;
     posUndoStackRef.current = [];
     setRoomPanelOpen(true);
-  }, [rooms]);
+  }, [closeOtherPanel, rooms, setRoomPanelOpen]);
   const handleEditRoomRef = useRef(handleEditRoom);
   handleEditRoomRef.current = handleEditRoom;
 
   const handleDeleteRoom = useCallback(async (idx: number) => {
     const room = rooms[idx];
     if (!room) return;
+    // Save writes by index: close the form for this room, or shift the index of a room below it.
+    const editingIdx = roomEditIdxRef.current;
+    if (editingIdx === idx) handleCloseRoomPanelRef.current();
+    else if (editingIdx !== null && editingIdx > idx) {
+      setRoomEditIdx(editingIdx - 1);
+      roomEditIdxRef.current = editingIdx - 1;
+    }
     const updated = rooms.filter((_, index) => index !== idx);
     setRooms(updated);
     roomsRef.current = updated;
     await updateConfig({ rooms: updated });
-    showToast(t('rooms.deleted'));
-  }, [rooms, showToast, t]);
+    offerUndo(t('rooms.deleted'), () => {
+      const restored = reinsertAt(roomsRef.current, room, idx, (entry) => entry.id);
+      if (!restored) return;
+      const current = roomEditIdxRef.current;
+      if (current !== null && current >= idx) {
+        setRoomEditIdx(current + 1);
+        roomEditIdxRef.current = current + 1;
+      }
+      setRooms(restored);
+      roomsRef.current = restored;
+      updateConfig({ rooms: restored });
+      showToast(t('editor.restored'));
+    });
+  }, [offerUndo, rooms, showToast, t]);
 
   const handleCloseRoomPanel = useCallback(() => {
     handleCancelRoomVirtualWallDrawingRef.current();
@@ -4323,21 +4681,24 @@ export default function ConfigEditor() {
   // ── Tube handlers ──────────────────────────────────────────────
 
   const handleAddTube = useCallback(() => {
+    closeOtherPanel('tube');
     setTubeEditIdx(null);
     setPosition({ x: 0, y: 0, z: 0 });
     posUndoStackRef.current = [];
     setTubePanelOpen(true);
-  }, []);
+  }, [closeOtherPanel, setTubePanelOpen]);
 
   const handleEditTube = useCallback(
     (idx: number) => {
       const cfg = tubes[idx];
+      if (!cfg) return;
+      closeOtherPanel('tube');
       setTubeEditIdx(idx);
       setPosition({ x: cfg.endX, y: 0, z: cfg.endZ });
       posUndoStackRef.current = [];
       setTubePanelOpen(true);
     },
-    [tubes],
+    [closeOtherPanel, setTubePanelOpen, tubes],
   );
 
   const handleEditTubeRef = useRef(handleEditTube);
@@ -4346,18 +4707,35 @@ export default function ConfigEditor() {
   const handleDeleteTube = useCallback(
     async (idx: number) => {
       const deleted = tubes[idx];
-      if (deleted) removeTubeMeshes(tubeMeshMapRef.current, deleted.id);
+      if (!deleted) return;
+      // Close the form first if it edits this tube (it rebuilds the tube meshes from the old list).
+      if (tubeEditIdx === idx) handleCloseTubePanelRef.current();
+      else if (tubeEditIdx !== null && tubeEditIdx > idx) setTubeEditIdx(tubeEditIdx - 1);
+      removeTubeMeshes(tubeMeshMapRef.current, deleted.id);
       const updated = tubes.filter((_, i) => i !== idx);
       setTubes(updated);
+      tubesRef.current = updated;
+      const restore = () => {
+        const restored = reinsertAt(tubesRef.current, deleted, idx, (tube) => tube.id);
+        const scene = sceneCtxRef.current?.scene;
+        if (!restored || !scene) return;
+        setTubeEditIdx((prev) => (prev !== null && prev >= idx ? prev + 1 : prev));
+        setTubes(restored);
+        tubesRef.current = restored;
+        tubeMeshMapRef.current[deleted.id] = createTubeMeshes(scene, deleted, null, entityScaleRootRef.current ?? undefined);
+        renderMockupLabels(tubeMeshMapRef.current);
+        updateConfig({ tubes: restored });
+        showToast(t('editor.restored'));
+      };
       try {
         await updateConfig({ tubes: updated });
-        showToast(t('editor.tubeDeletedSynced'));
+        offerUndo(t('editor.tubeDeleted'), restore);
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.tubeDeletedLocal'));
       }
     },
-    [tubes, showToast],
+    [offerUndo, tubeEditIdx, tubes, showToast, t],
   );
 
   const handleDuplicateTube = useCallback(
@@ -4379,7 +4757,7 @@ export default function ConfigEditor() {
       }
       try {
         await updateConfig({ tubes: updated });
-        showToast(t('editor.tubeDuplicatedSynced'));
+        showToast(t('editor.tubeDuplicated'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.tubeDuplicatedLocal'));
@@ -4454,7 +4832,7 @@ export default function ConfigEditor() {
 
       try {
         await updateConfig({ tubes: updated });
-        showToast(t('editor.tubeSavedSynced'));
+        showToast(t('editor.tubeSaved'));
       } catch (e) {
         console.error('[Config] Auto-save failed:', e);
         showToast(t('editor.tubeSavedLocal'));
@@ -4612,79 +4990,31 @@ export default function ConfigEditor() {
     }
   }, [transformMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Save config to server
-  const handleSaveConfig = useCallback(async () => {
+  // Publish this browser's pending changes to the shared installation now.
+  const handlePublishShared = useCallback(async () => {
     if (overlappingRoomIds.size) {
       const names = rooms.filter((room) => overlappingRoomIds.has(room.id)).map((room) => room.name);
       showToast(t('rooms.overlapBlocked', { rooms: names.join(', ') }));
       setEditorMode('rooms');
       return;
     }
-    try {
-      await updateConfig({ lights, lightGroups, blinds, displays, shadowWalls, smartDevices, tubes, rooms });
-      showToast(t('editor.savedSummary', { lights: lights.length, blinds: blinds.length, displays: displays.length, walls: shadowWalls.length, devices: smartDevices.length, tubes: tubes.length, rooms: rooms.length }));
-    } catch (e) {
-      alert(t('editor.saveConfigFailed', { message: e instanceof Error ? e.message : String(e) }));
-    }
-  }, [lights, lightGroups, blinds, displays, overlappingRoomIds, shadowWalls, smartDevices, tubes, rooms, showToast, t]);
+    setSharedBusy(true);
+    // A rejected transfer must not leave the status line on "working" for good.
+    const status = await publishShared(false).catch((error: unknown): SharedStatus => ({ kind: 'error', message: String((error as Error)?.message ?? error) }));
+    setSharedBusy(false);
+    setSharedStatus(status);
+    setSharedPending(hasPendingSharedChanges() ? 'unpublished' : 'none');
+  }, [overlappingRoomIds, rooms, showToast, t]);
 
-  // Load config from server
-  const handleLoadConfig = useCallback(async () => {
-    try {
-      const config = await getConfig();
-      setLights(config.lights || []);
-      setLightGroups(config.lightGroups || []);
-      setBlinds(config.blinds || []);
-      blindsRef.current = config.blinds || [];
-      setDisplays(config.displays || []);
-      setShadowWalls(config.shadowWalls || []);
-      setSmartDevices(config.smartDevices || []);
-      smartDevicesRef.current = config.smartDevices || [];
-      setTubes(config.tubes || []);
-      tubesRef.current = config.tubes || [];
-      setRooms(config.rooms || []);
-      roomsRef.current = config.rooms || [];
-      modelObjectOverridesRef.current = config.model?.objectOverrides ?? [];
-      importedModelObjectsRef.current = config.model?.importedObjects ?? [];
-      const overridesById = new Map(modelObjectOverridesRef.current.map((override) => [override.id, override]));
-      for (const [id, mesh] of Object.entries(modelObjectMeshesRef.current)) {
-        if (mesh.metadata?.importedObjectId) continue;
-        const override = overridesById.get(id);
-        if (override) {
-          applyModelObjectTransform(mesh, override);
-        } else {
-          const original = getOriginalModelObjectTransform(mesh);
-          if (original) applyModelObjectTransform(mesh, original);
-        }
-      }
-
-      const scene = sceneCtxRef.current?.scene;
-      if (scene) {
-        rebuildAllMeshes(scene, meshMapRef.current, config.lights || [], {
-          parent: entityScaleRootRef.current ?? undefined,
-          sceneScale: modelScaleRef.current,
-        });
-        rebuildAllBlindMeshes(scene, blindMeshMapRef.current, config.blinds || [], entityScaleRootRef.current ?? undefined);
-        rebuildAllSmartDeviceMeshes(scene, smartDeviceMeshMapRef.current, config.smartDevices || [], entityScaleRootRef.current ?? undefined);
-        rebuildAllDisplayMeshes(scene, displayMeshMapRef.current, config.displays || [], entityScaleRootRef.current ?? undefined);
-        for (const entry of Object.values(displayMeshMapRef.current)) {
-          entry.plane.isPickable = true;
-          updateDisplayTexture(entry, buildMockupStates(displaysRef.current));
-        }
-        disposeAllTubes(tubeMeshMapRef.current);
-        for (const tc of (config.tubes || [])) {
-          tubeMeshMapRef.current[tc.id] = createTubeMeshes(scene, tc, null, entityScaleRootRef.current ?? undefined);
-        }
-        renderMockupLabels(tubeMeshMapRef.current);
-        await loadImportedObjectsIntoScene(importedModelObjectsRef.current, scene);
-      } else {
-        syncModelObjectList(importedModelObjectsRef.current);
-      }
-      showToast(t('editor.loadedSummary', { lights: config.lights?.length || 0, blinds: config.blinds?.length || 0, displays: config.displays?.length || 0, walls: config.shadowWalls?.length || 0, devices: config.smartDevices?.length || 0, tubes: config.tubes?.length || 0, rooms: config.rooms?.length || 0 }));
-    } catch (e) {
-      alert(t('editor.loadConfigFailed', { message: e instanceof Error ? e.message : String(e) }));
-    }
-  }, [loadImportedObjectsIntoScene, showToast, syncModelObjectList, t]);
+  // Conflict: drop this browser's unpublished changes and take the server version.
+  const handleLoadSharedVersion = useCallback(async () => {
+    setSharedBusy(true);
+    const status = await loadLatestShared().catch((error: unknown): SharedStatus => ({ kind: 'error', message: String((error as Error)?.message ?? error) }));
+    setSharedBusy(false);
+    setSharedStatus(status);
+    // The shared version can include a new model, so start the editor fresh.
+    if (status.kind === 'updated') window.location.reload();
+  }, []);
 
   return (
     <div className="config-editor">
@@ -4872,31 +5202,31 @@ export default function ConfigEditor() {
 
         <div className="sidebar-footer">
           {editorMode === 'lights' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddLight}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddLight}>
               {t('editor.addLight')}
             </button>
           ) : editorMode === 'blinds' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddBlind}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddBlind}>
               {t('editor.addBlind')}
             </button>
           ) : editorMode === 'displays' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddDisplay}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddDisplay}>
               {t('editor.addDisplay')}
             </button>
           ) : editorMode === 'walls' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddWall}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddWall}>
               {t('editor.addWall')}
             </button>
           ) : editorMode === 'smartDevices' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddSmartDevice}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddSmartDevice}>
               {t('editor.addSmartDevice')}
             </button>
           ) : editorMode === 'tubes' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={handleAddTube}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={handleAddTube}>
               {t('editor.addTube')}
             </button>
           ) : editorMode === 'rooms' ? (
-            <button className="btn btn-primary editor-add-btn" onClick={() => handleAddRoom()}>
+            <button className="btn btn-primary editor-add-btn" disabled={modelLoadState.phase === 'loading'} onClick={() => handleAddRoom()}>
               {t('editor.addRoom')}
             </button>
           ) : (
@@ -4910,18 +5240,76 @@ export default function ConfigEditor() {
               {t('editor.editSelectedObject')}
             </button>
           )}
-          <button className="btn btn-ghost" onClick={handleLoadConfig}>
-            &uarr; {t('editor.reloadServer')}
-          </button>
-          <button className="btn btn-success" onClick={handleSaveConfig}>
-            &darr; {t('editor.saveServer')}
-          </button>
+          {sharedOn && (
+            <>
+              <div
+                className={`editor-shared-status${
+                  sharedStatus && ['conflict', 'unavailable', 'error'].includes(sharedStatus.kind) ? ' warn'
+                    : sharedStatus?.kind === 'published' ? ' ok' : ''}`}
+                role="status"
+                aria-live="polite"
+              >
+                {sharedBusy ? t('editor.sharedWorking')
+                  : !sharedWritable || sharedStatus?.kind === 'readonly' ? t('editor.sharedReadonly')
+                  : sharedStatus?.kind === 'conflict' ? t('editor.sharedConflict', { revision: sharedStatus.revision })
+                  : sharedStatus?.kind === 'unavailable' ? t('editor.sharedUnavailable')
+                  : sharedStatus?.kind === 'error' ? t('editor.sharedError', { message: sharedStatus.message })
+                  : sharedPending === 'publishing' ? t('editor.sharedPublishing')
+                  : sharedPending === 'unpublished' ? t('editor.sharedUnpublished')
+                  : sharedStatus?.kind === 'published' ? t('settings.shared.published', { revision: sharedStatus.revision })
+                  : sharedStatus?.kind === 'current' || sharedStatus?.kind === 'updated' ? t('settings.shared.version', { revision: sharedStatus.revision })
+                  : sharedStatus?.kind === 'empty' ? t('settings.shared.empty')
+                  : t('editor.sharedIdle')}
+              </div>
+              {sharedWritable && (
+                sharedStatus?.kind === 'conflict' ? (
+                  <button
+                    className="btn btn-ghost"
+                    disabled={sharedBusy}
+                    title={t('editor.sharedLoadServerHint')}
+                    onClick={() => { void handleLoadSharedVersion(); }}
+                  >
+                    {t('editor.sharedLoadServer')}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-success"
+                    disabled={sharedBusy || sharedPending === 'none'}
+                    onClick={() => { void handlePublishShared(); }}
+                  >
+                    {t('settings.shared.publish')}
+                  </button>
+                )
+              )}
+            </>
+          )}
         </div>
       </div>
 
       {/* 3D Canvas */}
       <div className={`canvas-area editor-canvas${panelOpen || displayPanelOpen || blindPanelOpen || wallPanelOpen || smartDevicePanelOpen || tubePanelOpen || roomPanelOpen ? ' form-open' : ''}`}>
         <canvas ref={canvasRef} />
+        {modelLoadState.phase === 'loading' && (
+          <div className="editor-load-state loading" role="status">
+            {modelLoadState.percent !== undefined
+              ? t('editor.modelLoadingPercent', { percent: Math.round(modelLoadState.percent) })
+              : t('editor.modelLoading')}
+          </div>
+        )}
+        {modelLoadState.phase === 'error' && (
+          <div className="editor-load-state error" role="alert">
+            <div>{t('editor.modelLoadFailed')}</div>
+            {modelLoadState.message && <div className="editor-load-state-detail">{modelLoadState.message}</div>}
+            <div className="editor-load-state-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => navigate('/')}>
+                {t('editor.backToBoard')}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+                {t('editor.retry')}
+              </button>
+            </div>
+          </div>
+        )}
         <div className={`mode-banner${placingMode || roomVirtualWallDrawing || roomSplitDrawing || roomSplitPieces.length ? ' visible' : ''}`}>
           {roomSplitPieces.length
             ? t('rooms.splitAssignBanner')
@@ -5047,8 +5435,26 @@ export default function ConfigEditor() {
             <Crosshair size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
-        <div className="coord-readout">{coordText}</div>
-        <div className={`toast${toastVisible ? ' show' : ''}`}>{toastMsg}</div>
+        <div className="coord-readout" ref={coordRef}>{t('editor.coordEmpty')}</div>
+        <div className={`toast${toastVisible ? ' show' : ''}${toastAction ? ' has-action' : ''}`} role="status" aria-live="polite">
+          <span>{toastMsg}</span>
+          {toastAction && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                const action = toastAction;
+                if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+                toastTimerRef.current = null;
+                setToastVisible(false);
+                setToastAction(null);
+                action.run();
+              }}
+            >
+              {toastAction.label}
+            </button>
+          )}
+        </div>
 
         <LightForm
           ref={lightFormRef}
@@ -5065,6 +5471,7 @@ export default function ConfigEditor() {
           haEntities={haEntities}
           defaultSize={editorDefaultSizes.light}
           defaultNanoleafSize={editorDefaultSizes.nanoleaf}
+          existingEntityIds={otherLightEntityIds}
         />
 
         <DisplayForm

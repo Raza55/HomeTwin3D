@@ -22,6 +22,11 @@ export function sleepingCoverAction(states:(HAState|undefined|null)[]){
  const action:CoverAction=available.length>0&&available.every(state=>state?.state==='closed')?'open_cover':'close_cover';
  return {action,moving};
 }
+/** The sleep button: wake or sleep at rest, stop all while any shutter moves. */
+export function sleepButtonMode(states:(HAState|undefined|null)[]):'sleep'|'wake'|'stop'{
+ const {action,moving}=sleepingCoverAction(states);
+ return moving?'stop':action==='open_cover'?'wake':'sleep';
+}
 export function coverRoom(config:AppConfig,entityId:string,inventory:MatchEntity[]=[]){
  const objects=config.model?.floorplan?.objects??[];
  const current=objects.find(o=>o.domain==='cover'&&o.entityId===entityId);

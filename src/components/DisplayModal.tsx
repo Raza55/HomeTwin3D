@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Monitor } from 'lucide-react';
 import ModalHeader from './ModalHeader';
 import type { DisplayConfig, HAState, HAHistoryPoint } from '../types';
 import { fetchHistory, generateDemoHistory } from '../services/haHistoryApi';
+import { computeGraphLayout, type GraphDimensions } from '../utils/graphGeometry';
+import { useCommittedSlider } from './useCommittedSlider';
+import { useModalDialog } from './useModalDialog';
 import { useDemoMode } from '../contexts/DemoModeContext';
 import { useTranslation } from '../contexts/LanguageContext';
 import LucideIcon from './LucideIcon';
@@ -50,6 +53,9 @@ function pointerToTemp(clientX: number, clientY: number, svgEl: SVGSVGElement, m
 }
 
 const PERIODS = ['6h', '12h', '24h', '2d', '7d'] as const;
+// 400 x 160 viewBox: 40 left, 10 right, 20 top and bottom.
+const MODAL_GRAPH: GraphDimensions = { padX: 40, padY: 20, w: 400, h: 160, graphH: 120, right: 10 };
+const GRAPH_MAX_POINTS = 600;
 
 interface Props {
   display: DisplayConfig | null;
@@ -62,9 +68,10 @@ interface Props {
   onMediaTurnOff: (entityId: string) => void;
   onMediaPlayPause: (entityId: string) => void;
   onMediaStop: (entityId: string) => void;
-  onMediaSetVolume: (entityId: string, volume: number) => void;
+  onMediaSetVolume: (entityId: string, volume: number) => Promise<void>;
   onMediaSelectSource: (entityId: string, source: string) => void;
-  onToggle: (entityId: string) => void;
+  /** May return a promise; a failure is reported by the board notice. */
+  onToggle: (entityId: string) => void | Promise<unknown>;
 }
 
 /** Graph section for a single sensor source. */
@@ -79,18 +86,21 @@ function SensorGraph({ entityId, label, unit, precision }: {
   const [period, setPeriod] = useState<string>('24h');
   const [points, setPoints] = useState<HAHistoryPoint[]>([]);
   const [error, setError] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (demoMode) {
       setPoints(generateDemoHistory(period));
       setError(false);
+      setLoaded(true);
       return;
     }
     let cancelled = false;
+    setLoaded(false);
     const load = async () => {
       try {
-        const data = await fetchHistory(entityId, period);
-        if (!cancelled) { setPoints(data); setError(false); }
+        const data = await fetchHistory(entityId, period, { maxPoints: GRAPH_MAX_POINTS });
+        if (!cancelled) { setPoints(data); setError(false); setLoaded(true); }
       } catch {
         if (!cancelled) setError(true);
       }
@@ -99,37 +109,14 @@ function SensorGraph({ entityId, label, unit, precision }: {
     return () => { cancelled = true; };
   }, [entityId, period, demoMode]);
 
-  const numericPoints = points
-    .map(p => ({ value: parseFloat(p.state), time: new Date(p.last_changed).getTime() }))
-    .filter(p => !isNaN(p.value));
+  const geometry = useMemo(() => computeGraphLayout(points, MODAL_GRAPH), [points]);
 
   const renderGraph = () => {
     if (error) return <span className="im-graph-msg">{t('modal.failedToLoad')}</span>;
-    if (numericPoints.length < 2) return <span className="im-graph-msg">{t('common.loading')}</span>;
+    if (geometry.count < 2) return <span className="im-graph-msg">{t(loaded ? 'modal.noHistory' : 'common.loading')}</span>;
 
-    const values = numericPoints.map(p => p.value);
-    const times = numericPoints.map(p => p.time);
-    const minVal = Math.min(...values);
-    const maxVal = Math.max(...values);
-    const minTime = Math.min(...times);
-    const maxTime = Math.max(...times);
-    const valRange = maxVal - minVal || 1;
-    const timeRange = maxTime - minTime || 1;
-
-    const padX = 40;
-    const padY = 20;
-    const w = 400;
-    const h = 160;
-    const graphW = w - padX - 10;
-    const graphH = h - padY * 2;
-
-    const polylinePoints = numericPoints
-      .map(p => {
-        const x = padX + ((p.time - minTime) / timeRange) * graphW;
-        const y = padY + graphH - ((p.value - minVal) / valRange) * graphH;
-        return `${x},${y}`;
-      })
-      .join(' ');
+    const { minVal, maxVal, minTime, maxTime, polylinePoints } = geometry;
+    const { padX, padY, w, h, graphH } = MODAL_GRAPH;
 
     const fmt = (d: Date) => `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 
@@ -313,12 +300,18 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
         <button
           className={`im-mode-side${isOff ? ' active' : ''}`}
           onClick={() => handleHvacMode('off')}
+          aria-label={t('modal.off')}
+          aria-pressed={isOff}
+          title={t('modal.off')}
         >
           <LucideIcon name="Snowflake" size={16} strokeWidth={1.5} />
         </button>
         <button
           className={`im-mode-side heat${!isOff ? ' active' : ''}`}
           onClick={() => handleHvacMode('heat')}
+          aria-label={t('modal.heat')}
+          aria-pressed={!isOff}
+          title={t('modal.heat')}
         >
           <LucideIcon name="Flame" size={16} strokeWidth={1.5} />
         </button>
@@ -369,11 +362,15 @@ function TVControls({
   onTurnOff: (entityId: string) => void;
   onPlayPause: (entityId: string) => void;
   onStop: (entityId: string) => void;
-  onSetVolume: (entityId: string, volume: number) => void;
+  onSetVolume: (entityId: string, volume: number) => Promise<void>;
   onSelectSource: (entityId: string, source: string) => void;
 }) {
   const t = useTranslation();
   const attrs = state?.attributes ?? {};
+  const remoteVolume = typeof attrs.volume_level === 'number' ? attrs.volume_level : 0;
+  // Throttled while dragging (about 4 calls per second) plus the final value on release.
+  const volumeSlider = useCommittedSlider(remoteVolume, (v) => onSetVolume(entityId, v), { throttleMs: 250, echoHoldMs: 800 }, entityId);
+  const commitVolume = () => volumeSlider.onCommit();
   const currentState = state?.state ?? 'unknown';
   const isOff = currentState === 'off' || currentState === 'unavailable' || currentState === 'unknown';
   const title = String(attrs.media_title ?? attrs.media_series_title ?? '').trim();
@@ -382,7 +379,7 @@ function TVControls({
   const sourceList = Array.isArray(attrs.source_list)
     ? attrs.source_list.filter((item): item is string => typeof item === 'string')
     : [];
-  const volume = typeof attrs.volume_level === 'number' ? attrs.volume_level : 0;
+  const volume = volumeSlider.value;
 
   return (
     <div className="im-section tv-control">
@@ -409,13 +406,20 @@ function TVControls({
         <input
           type="range"
           className="pos-slider"
+          aria-label={t('modal.volume')}
           min={0}
           max={1}
           step={0.01}
           value={volume}
           disabled={isOff}
-          onChange={(e) => onSetVolume(entityId, parseFloat(e.target.value))}
+          onChange={(e) => volumeSlider.onChange(parseFloat(e.target.value))}
+          onPointerUp={commitVolume}
+          onPointerCancel={commitVolume}
+          onKeyUp={commitVolume}
+          onBlur={commitVolume}
+          onTouchEnd={commitVolume}
         />
+        {!!volumeSlider.error && <p className="modal-error" role="alert">{t('modal.commandFailed')}</p>}
       </div>
 
       {sourceList.length > 0 && (
@@ -446,7 +450,7 @@ function ScreenStatusControls({
   display: DisplayConfig;
   entityId: string;
   state: HAState | undefined;
-  onToggle: (entityId: string) => void;
+  onToggle: (entityId: string) => void | Promise<unknown>;
 }) {
   const t = useTranslation();
   const attrs = state?.attributes ?? {};
@@ -466,7 +470,7 @@ function ScreenStatusControls({
 
       {toggleable && (
         <div className="tv-control-grid">
-          <button className="im-period-btn" onClick={() => onToggle(entityId)}>
+          <button className="im-period-btn" onClick={() => { void Promise.resolve(onToggle(entityId)).catch(() => {}); }}>
             {isOff ? t('modal.turnOn') : t('modal.turnOff')}
           </button>
         </div>
@@ -490,6 +494,9 @@ export default function DisplayModal({
   onMediaSelectSource,
   onToggle,
 }: Props) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const open = visible && !!display;
+  useModalDialog(cardRef, open, onClose);
   if (!display) return null;
 
   const screenEntityId = isScreenKind(display) ? getScreenSource(display) : null;
@@ -511,10 +518,11 @@ export default function DisplayModal({
   return (
     <div
       className={`modal-backdrop${visible ? ' visible' : ''}`}
+      aria-hidden={!visible}
+      {...{ inert: visible ? undefined : '' }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-      onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
     >
-      <div className="indicator-modal modal-card">
+      <div ref={cardRef} className="indicator-modal modal-card" role="dialog" aria-modal="true" aria-label={display.label} tabIndex={-1}>
         <ModalHeader
           icon={<Monitor size={18} strokeWidth={1.7} />}
           title={display.label}

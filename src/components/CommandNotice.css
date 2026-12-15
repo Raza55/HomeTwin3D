@@ -1,0 +1,30 @@
+.command-notice {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  left: calc(env(safe-area-inset-left, 0px) + 32px);
+  z-index: 120;
+  max-width: min(320px, calc(100vw - 48px));
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--red, #ef4444) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface, #0f172a) 92%, transparent);
+  color: var(--text, #e2e8f0);
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.command-notice:empty { padding: 0; border-width: 0; }
+
+.command-notice.visible {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-notice { transition: none; }
+}

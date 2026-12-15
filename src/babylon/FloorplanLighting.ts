@@ -44,16 +44,31 @@ export function createFloorplanLightRig(scene: Scene, config: LightConfig, caste
   return rig;
 }
 
+/**
+ * Filtering of lamp shadows. A 256 px map spans a wide spot cone, so single-tap PCF
+ * shows each texel as a step along shadow edges; 3×3 PCF (four hardware-compared
+ * taps) smooths them for far less than a bigger map would cost. Point emitters use
+ * Poisson sampling either way (Babylon has no PCF on cube maps).
+ * `?lampshadows=low|medium|high` overrides it for comparisons on a device.
+ */
+export function lampShadowQuality(): number {
+  const requested = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lampshadows');
+  if (requested === 'low') return ShadowGenerator.QUALITY_LOW;
+  if (requested === 'high') return ShadowGenerator.QUALITY_HIGH;
+  return ShadowGenerator.QUALITY_MEDIUM;
+}
+
 export function configureFloorplanShadows(rig: FloorplanLightRig, casters: AbstractMesh[], resolution: number): void {
   rig.shadows.forEach(s => s.dispose());
   rig.shadows = [];
   if (!casters.length) return;
+  const quality = lampShadowQuality();
   for (const light of rig.lights) {
     if (rig.clustered?.has(light)) continue;
     // Each spot uses one face; point emitters need six. Bound memory per source.
     const shadow = new ShadowGenerator(Math.max(256, Math.min(resolution || 256, 512)), light);
     shadow.usePercentageCloserFiltering = true;
-    shadow.filteringQuality = ShadowGenerator.QUALITY_LOW;
+    shadow.filteringQuality = quality;
     shadow.bias = .0005;
     shadow.normalBias = .002;
     light.shadowMinZ = .02;

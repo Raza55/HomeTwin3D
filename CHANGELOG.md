@@ -1,5 +1,10 @@
 # Änderungsverlauf
 
+## 0.5.104 · Weichere Schattenkanten der Lampen (15.12.2026)
+
+- Lampenschatten zeigten an ihren Rändern Treppenstufen, weil jede Kante nur mit einem Abtastpunkt aus der 256 px Schattenkarte gezeichnet wurde. Spots filtern jetzt mit 3×3 PCF (vier hardwaregestützte Abtastungen), die Stufen verschwinden ohne größere Schattenkarten. Punktlampen bleiben bei Poisson Abtastung.
+- `?lampshadows=low|medium|high` stellt die Filterung zum Vergleich auf einem Gerät um.
+
 ## 0.5.103 · Schnellerer Start, stabilere Verbindung, bessere Bedienung (15.12.2026)
 
 **Start und Laden**

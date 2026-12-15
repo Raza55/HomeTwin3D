@@ -47,19 +47,53 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    let blocked = false;
+    // A connection that opens after the caller already gave up is closed again.
+    req.onsuccess = () => { if (blocked) req.result.close(); else resolve(req.result); };
     req.onerror = () => reject(req.error);
+    // Another tab still holds an older version open: fail instead of waiting forever.
+    req.onblocked = () => { blocked = true; reject(new Error('Asset database blocked')); };
   });
 }
 
-export async function saveModel(blob: Blob): Promise<void> {
+/**
+ * Run one readwrite transaction. Settles exactly once: on complete, or on abort
+ * (a quota failure at commit fires only 'abort') and error; the database is always closed.
+ */
+async function write(run: (store: IDBObjectStore) => void): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(blob, MODEL_KEY);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
+    let settled = false;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      db.close();
+      if (error === undefined) resolve(); else reject(error);
+    };
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(STORE_NAME, 'readwrite');
+    } catch (error) {
+      finish(error);
+      return;
+    }
+    // On 'error' the failing request carries the cause; tx.error is only set once aborted.
+    const failed = (event?: Event) =>
+      finish((event?.target as IDBRequest | null)?.error ?? tx.error ?? new Error('Asset transaction aborted'));
+    tx.oncomplete = () => finish();
+    tx.onabort = failed;
+    tx.onerror = failed;
+    try {
+      run(tx.objectStore(STORE_NAME));
+    } catch (error) {
+      try { tx.abort(); } catch { /* already finished */ }
+      finish(error);
+    }
   });
+}
+
+export function saveModel(blob: Blob): Promise<void> {
+  return write(store => { store.put(blob, MODEL_KEY); });
 }
 
 export async function getModel(): Promise<Blob | null> {
@@ -72,24 +106,12 @@ export async function getModel(): Promise<Blob | null> {
   });
 }
 
-export async function deleteModel(): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(MODEL_KEY);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+export function deleteModel(): Promise<void> {
+  return write(store => { store.delete(MODEL_KEY); });
 }
 
-export async function saveObjectAsset(id: string, blob: Blob): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(blob, `${OBJECT_PREFIX}${id}`);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+export function saveObjectAsset(id: string, blob: Blob): Promise<void> {
+  return write(store => { store.put(blob, `${OBJECT_PREFIX}${id}`); });
 }
 
 export async function getObjectAsset(id: string): Promise<Blob | null> {
@@ -102,23 +124,10 @@ export async function getObjectAsset(id: string): Promise<Blob | null> {
   });
 }
 
-export async function deleteObjectAsset(id: string): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(`${OBJECT_PREFIX}${id}`);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+export function deleteObjectAsset(id: string): Promise<void> {
+  return write(store => { store.delete(`${OBJECT_PREFIX}${id}`); });
 }
 
-export async function deleteObjectAssets(ids: string[]): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    ids.forEach((id) => store.delete(`${OBJECT_PREFIX}${id}`));
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+export function deleteObjectAssets(ids: string[]): Promise<void> {
+  return write(store => { ids.forEach((id) => store.delete(`${OBJECT_PREFIX}${id}`)); });
 }

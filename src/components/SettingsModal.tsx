@@ -213,6 +213,8 @@ export default function SettingsModal({
   const importInputRef = useRef<HTMLInputElement>(null);
   const modelInputRef = useRef<HTMLInputElement>(null);
   const [importStatus, setImportStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  // Opt in per export: the backup leaves the HA token out unless this is switched on.
+  const [backupIncludeToken, setBackupIncludeToken] = useState(false);
   const [modelReplaceStatus, setModelReplaceStatus] = useState<'idle' | 'applying' | 'restoring' | 'success' | 'error'>('idle');
   const [selectedModelFile, setSelectedModelFile] = useState<File | null>(null);
   const [modelScaleValue, setModelScaleValue] = useState('1');
@@ -972,7 +974,7 @@ export default function SettingsModal({
               <Group title={t('settings.backup')}>
                 <Row label={t('settings.backupAll')} hint={t('settings.backupHint')} stacked>
                   <div className="settings-actions">
-                    <button type="button" className="settings-btn" onClick={exportBackup}>{t('settings.export')}</button>
+                    <button type="button" className="settings-btn" onClick={() => { void exportBackup(backupIncludeToken); }}>{t('settings.export')}</button>
                     <button
                       type="button"
                       className={`settings-btn${importStatus === 'success' ? ' ok' : importStatus === 'error' ? ' err' : ''}`}
@@ -1000,6 +1002,9 @@ export default function SettingsModal({
                       }}
                     />
                   </div>
+                </Row>
+                <Row label={t('settings.backupIncludeToken')} hint={t('settings.backupIncludeTokenHint')}>
+                  <Switch label={t('settings.backupIncludeToken')} checked={backupIncludeToken} onChange={setBackupIncludeToken} />
                 </Row>
               </Group>
 

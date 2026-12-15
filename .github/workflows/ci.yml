@@ -50,6 +50,12 @@ jobs:
       - run: npm run check:chunks
 
 
+  addon-nginx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src:ro" alpine:3.20 sh /src/tools/ci/addon-nginx-check.sh
+
   screen-helper:
     runs-on: windows-latest
     steps:

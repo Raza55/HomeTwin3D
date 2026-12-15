@@ -35,10 +35,11 @@ export default function SharedInstallationSettings() {
 
   const savePin = async (): Promise<boolean> => {
     setPinStatus('testing');
-    const ok = await checkSharedPin(pin);
+    const result = await checkSharedPin(pin);
+    const ok = result === 'ok';
     setPinStatus(ok ? 'ok' : 'error');
     if (ok) setSharedPin(pin);
-    else setStatus({ kind: 'error', message: t('settings.shared.pinRejected') });
+    else setStatus({ kind: 'error', message: t(result === 'busy' ? 'settings.shared.pinBusy' : 'settings.shared.pinRejected') });
     return ok;
   };
 
@@ -63,7 +64,8 @@ export default function SharedInstallationSettings() {
       case 'unavailable': return t('settings.shared.unavailable');
       case 'empty': return t('settings.shared.empty');
       case 'readonly': return t('settings.shared.readonly');
-      case 'error': return status.message === t('settings.shared.pinRejected') ? status.message : `${t('common.failed')}: ${status.message}`;
+      case 'error': return status.message === t('settings.shared.pinRejected') || status.message === t('settings.shared.pinBusy')
+        ? status.message : `${t('common.failed')}: ${status.message}`;
       case 'published': return t('settings.shared.published', { revision: status.revision });
       case 'conflict': return t('settings.shared.newer', { revision: status.revision });
       default: return t('settings.shared.version', { revision: status.revision });

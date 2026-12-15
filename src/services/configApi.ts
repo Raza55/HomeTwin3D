@@ -8,8 +8,9 @@ import {
   getObjectAsset as dbGetObjectAsset,
   deleteObjectAsset as dbDeleteObjectAsset,
   deleteObjectAssets as dbDeleteObjectAssets,
+  replaceAssets as dbReplaceAssets,
 } from './storageApi';
-import { getSettings, setAllSettings, type AppSettings } from './settingsStore';
+import { getSettings, setAllSettings, type AppSettings, type SettingsSection } from './settingsStore';
 import { isSimulationActive } from '../contexts/SimulationModeContext';
 import { systemLocationWithNorthOffset } from '../constants/location';
 import { markSharedChange } from './sharedStore';
@@ -158,8 +159,12 @@ export async function resetConfig(): Promise<void> {
   await dbDeleteObjectAssets(config.model?.importedObjects?.map((obj) => obj.id) ?? []);
 }
 
-/** Export config + settings + model as a downloadable ZIP. */
-export async function exportBackup(): Promise<void> {
+/**
+ * Build the backup ZIP (config, settings, model, imported objects).
+ * The Home Assistant access token is left out unless `includeToken` is set
+ * explicitly (opt in for moving to another device of the same owner).
+ */
+export async function createBackupZip(includeToken = false): Promise<Blob> {
   const JSZip = await loadZip();
   const zip = new JSZip();
 
@@ -168,8 +173,9 @@ export async function exportBackup(): Promise<void> {
   zip.file('config.json', JSON.stringify(config, null, 2));
   zip.file('floorplan-bindings.json', exportFloorplanBindings(config));
 
-  // Settings (includes HA settings, theme, camera controls, etc.)
-  const settings = getSettings();
+  // Settings (HA address, theme, camera controls, etc.; token only on request)
+  const settings = structuredClone(getSettings());
+  if (!includeToken) settings.connection.haSettings.token = '';
   zip.file('settings.json', JSON.stringify(settings, null, 2));
 
   // Model from IndexedDB
@@ -185,7 +191,12 @@ export async function exportBackup(): Promise<void> {
     }
   }
 
-  const blob = await zip.generateAsync({ type: 'blob' });
+  return zip.generateAsync({ type: 'blob' });
+}
+
+/** Export config + settings + model as a downloadable ZIP (without the HA token by default). */
+export async function exportBackup(includeToken = false): Promise<void> {
+  const blob = await createBackupZip(includeToken);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -194,7 +205,37 @@ export async function exportBackup(): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-/** Import a ZIP backup. Preserves existing HA token. Returns whether a model was included. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Merge imported settings section by section over the current ones. Missing or
+ * malformed sections keep the current values; an empty token keeps the current token.
+ */
+function mergeImportedSettings(imported: unknown, current: AppSettings): AppSettings {
+  if (!isRecord(imported)) throw new Error('settings.json is not an object');
+  const merged = structuredClone(current);
+  for (const section of Object.keys(current) as SettingsSection[]) {
+    const part = imported[section];
+    if (isRecord(part)) Object.assign(merged[section], part);
+  }
+  const importedConnection = isRecord(imported.connection) ? imported.connection : {};
+  const importedHA = isRecord(importedConnection.haSettings) ? importedConnection.haSettings : {};
+  const importedToken = typeof importedHA.token === 'string' ? importedHA.token : '';
+  merged.connection.haSettings = {
+    ...current.connection.haSettings,
+    ...importedHA,
+    token: importedToken || current.connection.haSettings.token,
+  };
+  return merged;
+}
+
+/**
+ * Import a ZIP backup. Keeps the current HA token when the backup has none
+ * (the default export leaves it out). Everything is read and validated first;
+ * assets are written in one transaction, then config and settings, so a broken
+ * backup leaves the previous state intact. Returns whether a model was included.
+ */
 export async function importBackup(file: File): Promise<{ ok: boolean; hasModel: boolean; hasSettings: boolean }> {
   const JSZip = await loadZip();
   const zip = await JSZip.loadAsync(file);
@@ -202,52 +243,38 @@ export async function importBackup(file: File): Promise<{ ok: boolean; hasModel:
   // Config
   const configFile = zip.file('config.json');
   if (!configFile) throw new Error('No config.json found in backup');
-  const configJson = await configFile.async('string');
-  let importedConfig = normalizeConfig(JSON.parse(configJson) as AppConfig);
+  const parsedConfig: unknown = JSON.parse(await configFile.async('string'));
+  if (!isRecord(parsedConfig)) throw new Error('config.json is not an object');
+  let importedConfig = normalizeConfig(parsedConfig as Partial<AppConfig>);
   const bindingsFile = zip.file('floorplan-bindings.json');
   if (bindingsFile) importedConfig = importFloorplanBindings(importedConfig, JSON.parse(await bindingsFile.async('string')));
 
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(importedConfig));
-  markSharedChange('config');
-
   // Settings (if present in backup)
-  let hasSettings = false;
   const settingsFile = zip.file('settings.json');
-  if (settingsFile) {
-    hasSettings = true;
-    const settingsJson = await settingsFile.async('string');
-    const importedSettings = JSON.parse(settingsJson) as AppSettings;
-    // Preserve existing HA token (the export strips it for security)
-    const currentSettings = getSettings();
-    if (!importedSettings.connection?.haSettings?.token && currentSettings.connection.haSettings.token) {
-      importedSettings.connection = {
-        ...importedSettings.connection,
-        haSettings: {
-          ...importedSettings.connection.haSettings,
-          token: currentSettings.connection.haSettings.token,
-        },
-      };
-    }
-    setAllSettings(importedSettings);
-  }
+  const hasSettings = !!settingsFile;
+  const importedSettings = settingsFile
+    ? mergeImportedSettings(JSON.parse(await settingsFile.async('string')), getSettings())
+    : null;
 
-  // Model
+  // Model and imported objects
   const modelFile = zip.file('apartment.glb');
-  let hasModel = false;
-  if (modelFile) {
-    const modelBlob = await modelFile.async('blob');
-    await dbSaveModel(modelBlob);
-    markSharedChange('model');
-    hasModel = true;
-  }
-
+  const model = modelFile ? await modelFile.async('blob') : undefined;
+  const objects = new Map<string, Blob>();
   for (const object of importedConfig.model?.importedObjects ?? []) {
     const objectFile = zip.file(`objects/${object.id}.${object.format}`);
-    if (!objectFile) continue;
-    const objectBlob = await objectFile.async('blob');
-    await dbSaveObjectAsset(object.id, objectBlob);
-    markSharedChange({ object: object.id });
+    if (objectFile) objects.set(object.id, await objectFile.async('blob'));
   }
 
-  return { ok: true, hasModel, hasSettings };
+  // Write: assets first (atomic), then config and settings.
+  if (model !== undefined || objects.size) {
+    await dbReplaceAssets({ model, objects, deleted: [] });
+    if (model !== undefined) markSharedChange('model');
+    for (const id of objects.keys()) markSharedChange({ object: id });
+  }
+
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(importedConfig));
+  markSharedChange('config');
+  if (importedSettings) setAllSettings(importedSettings);
+
+  return { ok: true, hasModel: model !== undefined, hasSettings };
 }

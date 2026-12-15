@@ -31,7 +31,10 @@ prüft danach jede Minute auf neuere; ein offenes Dashboard lädt neu, sobald 20
 und die HA-Verbindung bleiben pro Browser; der HA-Token wird nie übertragen.
 
 - In den Add-on-Optionen `write_pin` setzen (4–64 Zeichen: A–Z, a–z, 0–9, `.`, `_`, `-`). Ohne PIN ist die gemeinsame Version
-  nur lesbar.
+  nur lesbar. Empfohlen sind mindestens 6 Zeichen; kürzere PINs funktionieren weiter, das Add-on warnt dann im Log.
+- Prüfungen der PIN und Schreibversuche mit falscher PIN sind je Adresse auf etwa 10 pro Minute begrenzt (kurz bis zu 5
+  zusätzlich). Danach antwortet das Add-on mit 429, und die App meldet „Zu viele Versuche“. Hinter einem vorgeschalteten
+  Proxy teilen sich alle Geräte diese Grenze. Lesen ist nie begrenzt.
 - Auf dem Gerät mit der fertigen Einrichtung: Einstellungen → System → *Gemeinsame Version (LAN)* → PIN eingeben, speichern,
   *Jetzt veröffentlichen*. Danach veröffentlicht dieser Browser Änderungen automatisch.
 - Neue Browser übernehmen die Version beim ersten Öffnen; im Assistenten ist dann nur noch die HA-Verbindung nötig.

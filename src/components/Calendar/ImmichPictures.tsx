@@ -12,6 +12,8 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
     if (!enabled) { setPhoto(undefined); setError(''); setAlbum(''); return; }
     setPhoto(undefined); setAlbum(''); setError('');
     let stopped = false, busy = false, previousId = '', currentUrl = '';
+    // Album name and count only label the settings: ask once per run (reload() starts a new one).
+    let info: { albumName?: unknown } | null = null;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     const request = async (path: string) => {
@@ -36,9 +38,11 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
       busy = true;
       let retry = true;
       try {
-        const status = await request('status');
-        if (!status.headers.get('content-type')?.includes('application/json')) throw Error('not_configured');
-        const info = await status.json();
+        if (!info) {
+          const status = await request('status');
+          if (!status.headers.get('content-type')?.includes('application/json')) throw Error('not_configured');
+          info = await status.json() as { albumName?: unknown };
+        }
         const response = await request('image' + (previousId ? `?previous=${encodeURIComponent(previousId)}` : ''));
         if (!response.headers.get('content-type')?.startsWith('image/')) throw Error('unavailable');
         const blob = await response.blob();
@@ -50,7 +54,7 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
         currentUrl = url;
         previousId = response.headers.get('x-photo-id') ?? '';
         setPhoto({ current: currentUrl });
-        setAlbum(String(info.albumName ?? '')); setError('');
+        setAlbum(String(info?.albumName ?? '')); setError('');
       } catch (e) {
         if (!stopped) {
           const message = e instanceof Error ? e.message : 'unavailable';

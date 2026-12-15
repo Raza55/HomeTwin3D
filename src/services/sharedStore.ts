@@ -83,12 +83,31 @@ export async function fetchSharedState(timeoutMs = 4000): Promise<SharedState | 
   }
 }
 
-export async function checkSharedPin(pin: string): Promise<boolean> {
+/** 'busy': the add-on limits PIN attempts per address (429); the PIN may still be right. */
+export type SharedPinCheck = 'ok' | 'wrong' | 'busy';
+
+export async function checkSharedPin(pin: string): Promise<SharedPinCheck> {
   try {
     const response = await fetch(`${storeBase()}check-pin`, { method: 'POST', headers: { 'X-HomeTwin-Pin': pin }, cache: 'no-store' });
-    return response.status === 204;
+    if (response.status === 204) return 'ok';
+    return response.status === 429 ? 'busy' : 'wrong';
   } catch {
-    return false;
+    return 'wrong';
+  }
+}
+
+/** Waits before retrying a write the add-on answered with 429 (write rate limit). */
+const RATE_LIMIT_RETRY_MS = [1000, 2000, 4000, 8000];
+
+/** Send a write; on 429 wait (Retry-After if given) and send it again a few times. */
+async function sendWrite(send: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await send();
+    if (response.status !== 429 || attempt >= RATE_LIMIT_RETRY_MS.length) return response;
+    const header = response.headers.get('Retry-After');
+    const seconds = header === null ? NaN : Number(header);
+    const wait = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : RATE_LIMIT_RETRY_MS[attempt];
+    await new Promise(resolve => setTimeout(resolve, Math.min(wait, 30_000)));
   }
 }
 
@@ -322,7 +341,7 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
   const stamp = changed();
   const revision = base + 1;
   const put = async (file: string, body: Blob | string, type: string) => {
-    const response = await fetch(`${storeBase()}${file}`, withPin({ method: 'PUT', body, headers: { 'Content-Type': type }, signal: AbortSignal.timeout(120_000) }));
+    const response = await sendWrite(() => fetch(`${storeBase()}${file}`, withPin({ method: 'PUT', body, headers: { 'Content-Type': type }, signal: AbortSignal.timeout(120_000) })));
     if (response.status === 403) throw Object.assign(new Error('PIN'), { readonly: true });
     if (!response.ok) throw new Error(`${file} ${response.status}`);
   };
@@ -352,7 +371,7 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
     await put('state.json', JSON.stringify(state), 'application/json');
     // Old object files are removed after the new state no longer references them.
     for (const [id, object] of previous) {
-      if (!objects.some(o => o.id === id)) await fetch(`${storeBase()}${objectPath(id, object.format)}`, withPin({ method: 'DELETE' })).catch(() => undefined);
+      if (!objects.some(o => o.id === id)) await sendWrite(() => fetch(`${storeBase()}${objectPath(id, object.format)}`, withPin({ method: 'DELETE' }))).catch(() => undefined);
     }
     write(KEYS.revision, revision);
     // Only a model uploaded right now is known to be the local one: a phone page

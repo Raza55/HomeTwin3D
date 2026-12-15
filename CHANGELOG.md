@@ -26,6 +26,14 @@
 - Kalender API: Wahrheitswerte aus GET Anfragen (`false`, `0`) und Zeitzonen werden korrekt ausgewertet, ungültige Daten abgelehnt.
 - Onboarding: Start mit dem Beispielmodell ohne eigene GLB, gespeicherte Zugangsdaten bleiben erhalten, das Portfeld lässt sich leeren.
 
+**Sicherheit und Add-on**
+
+- Die Sicherung enthält den Zugriffstoken für Home Assistant nur noch, wenn „Zugriffstoken einschließen“ eingeschaltet ist. Ältere Sicherungen mit Token lassen sich weiter importieren; ein Import ohne Token behält den gespeicherten Token und ersetzt fehlende Einstellungen nicht mehr.
+- Die Schreib PIN der gemeinsamen Version lässt sich nicht mehr unbegrenzt durchprobieren: PIN Prüfungen und Schreibversuche mit falscher PIN sind je Adresse begrenzt, Lesen bleibt unbegrenzt. Die App wartet bei vielen Schreibzugriffen kurz und versucht es erneut.
+- Die Immich Statusabfrage lädt das Album ohne Bilderliste und merkt sich das Ergebnis fünf Minuten. Tokenprüfungen der Immich und KALO Brücken werden zwischengespeichert und zählen in Home Assistant nicht mehr wiederholt als Fehlanmeldung.
+- Speichern in IndexedDB endet bei vollem Speicher mit einer Fehlermeldung statt zu hängen.
+- Die CI prüft die nginx Konfiguration des Add-ons im selben Alpine nginx mit PIN, Schreib und Lesezugriffen.
+
 **Editor**
 
 - Es ist immer nur ein Formular offen. Löschen oder Umsortieren passt die gerade bearbeitete Position an, damit Speichern nicht ein anderes Objekt überschreibt.

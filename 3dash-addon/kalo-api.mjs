@@ -7,7 +7,7 @@
 // Home Assistant bearer token, like immich-api.
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { authenticateHA } from './immich-api.mjs';
+import { authenticateHA, createAuthCache } from './immich-api.mjs';
 import { login as kaloLogin } from './kalo-login-flow.mjs';
 
 const API_BASE = 'https://api.kalo.de/resident/v2';
@@ -143,6 +143,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     billingUnit: process.env.KALO_BILLING_UNIT,
     occupancyId: process.env.KALO_OCCUPANCY_ID,
     residentialUnit: process.env.KALO_RESIDENTIAL_UNIT || '8',
-    authenticate: authenticateHA,
+    authenticate: createAuthCache(authenticateHA),
   })).listen(8102, '127.0.0.1');
 }

@@ -32,8 +32,8 @@ test('a published installation reaches other browsers; conflicts never overwrite
     const a = browser(); use(a);
     a.values.set('config', JSON.stringify({ location: { latitude: 0, longitude: 0 }, lights: [], rooms: [{ id: 'bath', label: 'Bad' }], onboarding: { completed: true } }));
     a.assets.set('model', new Blob(['MODEL-A']));
-    assert.equal(await shared.checkSharedPin('wrong'), false);
-    assert.equal(await shared.checkSharedPin('pin1'), true);
+    assert.equal(await shared.checkSharedPin('wrong'), 'wrong');
+    assert.equal(await shared.checkSharedPin('pin1'), 'ok');
     shared.setSharedPin('pin1');
     assert.deepEqual(await shared.publishShared(true), { kind: 'published', revision: 1 });
 
@@ -316,6 +316,35 @@ test('ensureSharedModel takes a newer version completely and keeps an unpublishe
     state = { ...state, revision: 4 };
     assert.deepEqual(await shared.ensureSharedModel(), { kind: 'conflict', revision: 4 }, 'pending edits are never overwritten');
     assert.equal(await writer.assets.get('model')!.text(), 'MY-MODEL!');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('rate limited PIN checks report busy; rate limited writes are retried', async () => {
+  const shared = await import('../src/services/sharedStore');
+  const writer = browser(); use(writer);
+  writer.values.set('config', JSON.stringify(fixtureConfig('Before')));
+  writer.values.set('shared:pin', JSON.stringify('pin'));
+  writer.values.set('shared:revision', '1');
+  writer.values.set('shared:pending', JSON.stringify({ config: true }));
+  const originalFetch = globalThis.fetch;
+  let state: Record<string, unknown> = { format: 1, revision: 1, updatedAt: 'test', config: fixtureConfig('Before'), model: null, objects: [] };
+  let puts = 0;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (target.endsWith('check-pin')) return new Response(null, { status: 429 });
+    if (init?.method === 'PUT') {
+      // The first attempt hits the write limit; the retry goes through.
+      if (++puts === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      state = JSON.parse(String(init.body));
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(state);
+  };
+  try {
+    assert.equal(await shared.checkSharedPin('pin'), 'busy');
+    assert.deepEqual(await shared.publishShared(), { kind: 'published', revision: 2 });
+    assert.equal(puts, 2);
+    assert.equal(state.revision, 2);
   } finally { globalThis.fetch = originalFetch; }
 });
 

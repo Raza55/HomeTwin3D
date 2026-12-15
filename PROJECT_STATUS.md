@@ -276,7 +276,8 @@ CPU-Zeit und Draw Calls; die Tagesdemo misst am Ende einen Leistungswert.
 - Die automatische Erkennung beim Blender-Export ist auf die Namen der Referenzwohnung abgestimmt; bei eigenen Modellen
   Objekte selbst kennzeichnen (siehe [Blender-Workflow](BLENDER_WORKFLOW.md)).
 - Daten liegen pro Browser und Origin. Vor einem Wechsel von Adresse, Port oder Browser ZIP- und Zuordnungsbackup
-  exportieren oder die gemeinsame Version des Add-ons nutzen.
+  exportieren oder die gemeinsame Version des Add-ons nutzen. Die Sicherung als ZIP enthält das Zugriffstoken nur,
+  wenn der Schalter dafür beim Export eingeschaltet ist; sonst wird es nach dem Import neu eingegeben.
 - Die gemeinsame Version erkennt Konflikte zwischen Geräten, ist aber kein atomarer Serverspeicher: Exakt gleichzeitiges
   Veröffentlichen von zwei Geräten ist nicht abgesichert.
 - Das Add-on hat keine HA-Anmeldung (kein Ingress). Wer es erreicht, kann die gemeinsame Version lesen; nicht ungeschützt ins

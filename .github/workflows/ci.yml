@@ -39,7 +39,10 @@ jobs:
       - run: npm run test:daydemo
       - run: npm run test:energy
       - run: npm run test:cover
+      # Calendar tests use local wall times of the reference time zone.
       - run: npm run test:calendar
+        env:
+          TZ: Europe/Berlin
       - run: npm run test:shopping
       - run: npm run test:mobile
       - run: npm run test:build-watch

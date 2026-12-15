@@ -526,8 +526,43 @@ export function enableClusteredFloorplanLights(scene: Scene, rigs: FloorplanLigh
     }
   }
   cullSwitchedOffClusteredLights(scene, container);
+  windowClusteredLightFalloff(scene, container);
   scene.metadata = { ...scene.metadata, floorplanClusteredLights: container };
   return container;
+}
+
+type FalloffMaterial = { useGLTFLightFalloff: boolean };
+const hasFalloffMode = (material: unknown): material is FalloffMaterial =>
+  typeof material === 'object' && material !== null && 'useGLTFLightFalloff' in material;
+
+/**
+ * Clustered emitters must fade out at their range. The container bins each one
+ * into the screen tiles its range sphere covers, but PBR materials shade with the
+ * physical falloff (1/d²) by default, which is still clearly lit at the range: the
+ * light then stopped at tile borders, as straight screen-aligned edges across
+ * walls and floors. The glTF falloff is the same inverse square windowed to zero
+ * at the range. Clustered lights only follow the material's mode; individual
+ * lamps with the default falloff are pinned to the physical one, so they look
+ * exactly as before.
+ */
+export function windowClusteredLightFalloff(scene: Scene, container: ClusteredLightContainer): void {
+  for (const light of scene.lights) {
+    if ((light instanceof PointLight || light instanceof SpotLight) && light.falloffType === Light.FALLOFF_DEFAULT) {
+      light.falloffType = Light.FALLOFF_PHYSICAL;
+    }
+  }
+  const apply = (material: unknown) => { if (hasFalloffMode(material) && !material.useGLTFLightFalloff) material.useGLTFLightFalloff = true; };
+  scene.materials.forEach(apply);
+  // Materials created later (clones, sketch variants) get the mode before they are
+  // compiled. Babylon announces new materials only after a timeout, possibly after
+  // their first render, so a changed material count triggers the pass instead.
+  let count = scene.materials.length;
+  const observer = scene.onBeforeRenderObservable.add(() => {
+    if (scene.materials.length === count) return;
+    count = scene.materials.length;
+    scene.materials.forEach(apply);
+  });
+  container.onDisposeObservable.addOnce(() => scene.onBeforeRenderObservable.remove(observer));
 }
 
 /** Reach of a switched-off clustered emitter: it covers no screen tile. */

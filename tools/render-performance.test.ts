@@ -457,3 +457,30 @@ test('switched-off clustered emitters leave the tiles and get their range back',
   assert.equal(on.range, 7);
   scene.dispose(); engine.dispose();
 });
+
+import { Light as BabylonLight, PBRMaterial as FalloffPBRMaterial } from '@babylonjs/core';
+import { windowClusteredLightFalloff } from '../src/babylon/FloorplanLighting';
+
+test('clustered emitters fade out at their range; individual lamps keep the physical falloff', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  const lamp = new ClusterPointLight('lamp', Vector3.Zero(), scene);
+  const own = new ClusterPointLight('own', Vector3.Zero(), scene);
+  own.falloffType = BabylonLight.FALLOFF_STANDARD;
+  const before = new FalloffPBRMaterial('before', scene);
+  const plain = new StandardMaterial('plain', scene);
+  const container = { lights: [], onDisposeObservable: new Observable() } as unknown as ClusteredLightContainer;
+  windowClusteredLightFalloff(scene, container);
+  assert.equal(before.useGLTFLightFalloff, true, 'existing PBR materials window clustered light at its range');
+  const after = new FalloffPBRMaterial('after', scene);
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  assert.equal(after.useGLTFLightFalloff, true, 'materials created later too (before they render)');
+  assert.equal(lamp.falloffType, BabylonLight.FALLOFF_PHYSICAL, 'individual default lamps stay physical');
+  assert.equal(own.falloffType, BabylonLight.FALLOFF_STANDARD, 'an explicit falloff is kept');
+  assert.equal('useGLTFLightFalloff' in plain, false);
+  container.onDisposeObservable.notifyObservers(container);
+  const late = new FalloffPBRMaterial('late', scene);
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  assert.equal(late.useGLTFLightFalloff, false, 'no longer applied once the container is gone');
+  scene.dispose(); engine.dispose();
+});

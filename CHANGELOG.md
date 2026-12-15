@@ -1,5 +1,9 @@
 # Änderungsverlauf
 
+## 0.5.105 · Keine geraden Lichtkanten mehr am Desktop (15.12.2026)
+
+- Am Desktop endete das Licht von Lichtleisten, Fernsehbeleuchtung und Mehrfachspots (gebündelt als Clustered Lighting) an geraden, bildschirmparallelen Kanten quer über Wände und Boden. Die Grafikkarte ordnet diese Lampen Bildschirmkacheln nach ihrer Reichweite zu, die PBR Materialien rechneten aber mit der physikalischen Abnahme (1/d²), die an der Reichweite noch deutlich hell ist. Solange Clustering aktiv ist, nutzen die Materialien jetzt die glTF Abnahme: dieselbe Kurve, die bis zur Reichweite weich auf null ausläuft. Einzelne Lampen mit eigenem Schatten behalten ihre physikalische Abnahme und sehen unverändert aus. Tablets nutzen kein Clustering und sind nicht betroffen.
+
 ## 0.5.104 · Weichere Schattenkanten der Lampen (15.12.2026)
 
 - Lampenschatten zeigten an ihren Rändern Treppenstufen, weil jede Kante nur mit einem Abtastpunkt aus der 256 px Schattenkarte gezeichnet wurde. Spots filtern jetzt mit 3×3 PCF (vier hardwaregestützte Abtastungen), die Stufen verschwinden ohne größere Schattenkarten. Punktlampen bleiben bei Poisson Abtastung.

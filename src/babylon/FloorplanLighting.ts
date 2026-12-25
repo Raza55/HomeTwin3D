@@ -8,10 +8,12 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js'
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
+import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { FloorplanEmitter, HAState, LightConfig } from '../types';
 import { kelvinToRGB } from '../utils/color';
 import { getRenderBatchSet } from './RenderBatch';
+import { createLampHalo, updateLampHalo } from './LampHalo';
 import { limitShadowCastersToRange, requestShadowRefresh } from './ShadowRange';
 import { isTabletClass } from './DeviceClass';
 
@@ -19,8 +21,31 @@ export interface FloorplanLightRig {
   lights: Array<PointLight | SpotLight>;
   sources: FloorplanEmitter[];
   shadows: ShadowGenerator[];
+  /** Visible light around each emitter; null for light strips. */
+  halos: Array<InstancedMesh | null>;
   /** Emitters shaded by the scene's clustered light container (no shadows, no per-surface budget). */
   clustered?: Set<Light>;
+}
+
+/** Extra flux at full brightness: ceiling lamps and spots, and free bulbs. */
+const STRONG_SPOT_GAIN = .7;
+const STRONG_BULB_GAIN = .35;
+/** Below this brightness lamps keep their plain physical flux. */
+const STRONG_FROM = .4;
+
+/** Light strips are rows of very wide emitters; their diffuser already glows along its length. */
+const isStripEmitter = (source: FloorplanEmitter) => source.kind === 'spot' && (source.angle ?? 100) > 160;
+
+/**
+ * Luminous flux of an emitter at a lamp brightness of 0..1. The scene has no exposure
+ * adaptation, so a bright lamp hardly stood out from a half dimmed one. The upper
+ * brightness range therefore rises steeper than linear, most for ceiling lamps and
+ * spots; dimmed light and light strips keep the physical value.
+ */
+export function emitterFlux(source: FloorplanEmitter, factor: number): number {
+  const t = Math.min(1, Math.max(0, (factor - STRONG_FROM) / (1 - STRONG_FROM)));
+  const gain = isStripEmitter(source) ? 0 : source.kind === 'spot' ? STRONG_SPOT_GAIN : STRONG_BULB_GAIN;
+  return source.lumens * factor * (1 + gain * t * t * (3 - 2 * t));
 }
 
 export function createFloorplanLightRig(scene: Scene, config: LightConfig, casters: AbstractMesh[], scale: number, resolution: number): FloorplanLightRig {
@@ -39,7 +64,8 @@ export function createFloorplanLightRig(scene: Scene, config: LightConfig, caste
     light.setEnabled(false);
     return light;
   });
-  const rig = { lights, sources, shadows: [] };
+  const halos = lights.map((light, i) => isStripEmitter(sources[i]) ? null : createLampHalo(scene, light, sources[i], scale));
+  const rig = { lights, sources, shadows: [], halos };
   configureFloorplanShadows(rig, casters, resolution);
   return rig;
 }
@@ -252,7 +278,7 @@ export function applyFloorplanLightState(rig: FloorplanLightRig, config: LightCo
   const gain = Math.max(0, Math.min(10, config.brightness ?? 1));
   const steady = !!rig.lights[0]?.getScene().metadata?.steadyLamps;
   rig.lights.forEach((light, i) => {
-    const intensity = rig.sources[i].lumens * factor * gain;
+    const intensity = emitterFlux(rig.sources[i], factor) * gain;
     // Steady lamps (day demo) stay enabled at intensity 0: no shader variant change on switching.
     const enabled = gain > 0 && (factor > 0 || steady);
     // Depth depends on geometry and light pose, not emitted color or power. Geometry
@@ -271,6 +297,8 @@ export function applyFloorplanLightState(rig: FloorplanLightRig, config: LightCo
     light.intensity = intensity;
     // Babylon resynchronizes all scene meshes even for redundant setEnabled calls.
     if (light.isEnabled(false) !== enabled) light.setEnabled(enabled);
+    const halo = rig.halos[i];
+    if (halo) updateLampHalo(halo, light, rig.sources[i], color, gain > 0 ? factor : 0);
   });
   return color.scale(factor); // No artificial minimum brightness for imported fixtures.
 }

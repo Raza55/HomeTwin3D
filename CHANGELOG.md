@@ -1,5 +1,10 @@
 # Änderungsverlauf
 
+## 0.5.106 · Starkes Licht leuchtet kräftiger (26.12.2026)
+
+- Ab etwa 40 % Helligkeit steigt der Lichtstrom der Lampen steiler als linear: Deckenlampen und Strahler geben bei voller Helligkeit 70 % mehr Licht ab, freie Birnen 35 % mehr. Gedimmtes Licht und Lichtleisten behalten ihren bisherigen Lichtstrom.
+- Deckenlampen strahlen nach unten, deshalb war von oben nur ihre dunkle Rückseite zu sehen. Jede Lampe und jeder einzelne Spot einer Mehrfachleuchte hat jetzt einen weichen Lichtschein in der Lampenfarbe, der mit der Helligkeit wächst und von Möbeln und Wänden verdeckt wird. Alle Scheine teilen sich ein Netz und eine kleine Textur.
+
 ## 0.5.105 · Keine geraden Lichtkanten mehr am Desktop (15.12.2026)
 
 - Am Desktop endete das Licht von Lichtleisten, Fernsehbeleuchtung und Mehrfachspots (gebündelt als Clustered Lighting) an geraden, bildschirmparallelen Kanten quer über Wände und Boden. Die Grafikkarte ordnet diese Lampen Bildschirmkacheln nach ihrer Reichweite zu, die PBR Materialien rechneten aber mit der physikalischen Abnahme (1/d²), die an der Reichweite noch deutlich hell ist. Solange Clustering aktiv ist, nutzen die Materialien jetzt die glTF Abnahme: dieselbe Kurve, die bis zur Reichweite weich auf null ausläuft. Einzelne Lampen mit eigenem Schatten behalten ihre physikalische Abnahme und sehen unverändert aus. Tablets nutzen kein Clustering und sind nicht betroffen.

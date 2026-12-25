@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NullEngine, Scene, MeshBuilder, StandardMaterial, Color3, Ray, Vector3 } from '@babylonjs/core';
-import { createFloorplanLightRig, applyFloorplanLightState, configureFloorplanLightInfluence, floorplanLightState } from '../src/babylon/FloorplanLighting';
+import { createFloorplanLightRig, applyFloorplanLightState, emitterFlux, configureFloorplanLightInfluence, floorplanLightState } from '../src/babylon/FloorplanLighting';
 import type { LightConfig } from '../src/types';
 import { bindFloorplanMeshes } from '../src/babylon/FloorplanBindings';
 import { createSmartDeviceMesh } from '../src/babylon/SmartDeviceMeshFactory';
@@ -81,13 +81,40 @@ test('physical flux follows full brightness range and unavailable states', () =>
   const rig = createFloorplanLightRig(scene,cfg,[],1,0);
   for(const brightness of [0,1,128,255]) {
     applyFloorplanLightState(rig,cfg,{entity_id:cfg.entityId,state:'on',attributes:{brightness,rgb_color:[255,0,0]}});
-    assert.ok(Math.abs(rig.lights[0].intensity-1000*brightness/255)<1e-7);
+    assert.ok(Math.abs(rig.lights[0].intensity-emitterFlux(rig.sources[0],brightness/255))<1e-7);
     assert.equal(rig.lights[0].diffuse.r,1); assert.equal(rig.lights[0].diffuse.b,0);
   }
   for(const state of ['off','unknown','unavailable']) {
     applyFloorplanLightState(rig,cfg,{entity_id:cfg.entityId,state,attributes:{brightness:255}});
     assert.equal(rig.lights[0].intensity,0); assert.equal(rig.lights[0].isEnabled(),false);
   }
+  scene.dispose(); engine.dispose();
+});
+test('strong light gets extra flux on ceiling spots, dimmed light and strips stay physical', () => {
+  const at = {position:{x:0,y:2,z:0},direction:{x:0,y:-1,z:0},lumens:1000,range:7};
+  const spot = {...at,kind:'spot' as const,angle:55}, strip = {...at,kind:'spot' as const,angle:170}, bulb = {...at,kind:'point' as const};
+  for (const source of [spot,strip,bulb]) {
+    assert.equal(emitterFlux(source,0),0); assert.equal(emitterFlux(source,.3),300);
+    let previous = 0;
+    for (let f=.05; f<=1; f+=.05) { const flux=emitterFlux(source,f); assert.ok(flux>previous); previous=flux; }
+  }
+  assert.equal(emitterFlux(strip,1),1000);
+  assert.ok(emitterFlux(spot,1)>emitterFlux(bulb,1)); assert.ok(emitterFlux(bulb,1)>1000);
+});
+test('every spot of a fixture has a halo that follows its lamp and is disposed with it', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  const spot = (x:number,angle:number) => ({kind:'spot' as const,position:{x,y:2,z:0},direction:{x:0,y:-1,z:0},lumens:600,range:7,angle});
+  const cfg: LightConfig = {...config(),emitters:[spot(0,140),spot(1,140),spot(2,170)]};
+  const rig = createFloorplanLightRig(scene,cfg,[],1,0);
+  const lit = () => rig.halos.map(h=>h?.isEnabled(false) ?? null);
+  const set = (state:string,brightness=255) => applyFloorplanLightState(rig,cfg,{entity_id:cfg.entityId,state,attributes:{brightness,rgb_color:[255,0,0]}});
+  assert.deepEqual(lit(),[false,false,null]);
+  set('on',64); const dim = rig.halos[0]!.instancedBuffers.color.r;
+  set('on'); assert.deepEqual(lit(),[true,true,null]);
+  assert.ok(rig.halos[0]!.instancedBuffers.color.r>dim*3); assert.equal(rig.halos[0]!.instancedBuffers.color.b,0);
+  assert.equal(rig.halos[1]!.position.x,1); assert.equal(rig.halos[0]!.isPickable,false);
+  set('off'); assert.deepEqual(lit(),[false,false,null]);
+  rig.lights.forEach(l=>l.dispose()); assert.ok(rig.halos[0]!.isDisposed());
   scene.dispose(); engine.dispose();
 });
 test('color temperature mode overrides stale RGB data', () => {

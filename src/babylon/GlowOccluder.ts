@@ -213,7 +213,7 @@ export function setupGlowOccluders(scene: Scene, glow: GlowLayer, meshes: Abstra
       for (let i = 0; i < length; i++) {
         const mesh = renderList[i];
         // The sky only writes black onto the black-cleared glow texture.
-        if (!mesh || mesh.metadata?.glowOccluder || mesh.infiniteDistance || !mesh.material) continue;
+        if (!mesh || mesh.metadata?.glowOccluder || mesh.metadata?.lampHalo || mesh.infiniteDistance || !mesh.material) continue;
         // Blended surfaces (glass, touch zones) tint the glow; they are few and keep their exact look.
         if (isEmissive(mesh) || mesh.material.needAlphaBlendingForMesh(mesh)
           || (!isCovered(mesh) && mesh.getBoundingInfo().boundingSphere.radiusWorld >= dynamicRadius)) list.push(mesh);

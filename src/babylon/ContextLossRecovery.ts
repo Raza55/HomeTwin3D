@@ -8,6 +8,10 @@ import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine.js';
  * seconds the page reloads (only while visible, at most a few times per
  * session, so a device that keeps losing its context does not reload forever).
  *
+ * A restored context is not enough either: Babylon's rebuild leaves out merged
+ * surfaces, so floors and walls stay missing. The board therefore reloads after a
+ * restore, too, but not while someone types and never in the editor (unsaved work).
+ *
  * Counts survive the reload (sessionStorage) and show in the `?perf` overlay.
  */
 const RESTORE_TIMEOUT_MS = 4000;
@@ -35,6 +39,12 @@ export function contextLossSummary(): string {
   return `ctx lost ${stats.lost} restored ${stats.restored} reloads ${stats.reloads.length}`;
 }
 
+/** Reload after a restore? 'wait' while someone types, 'no' where unsaved work would be lost. */
+export function reloadAfterRestore(hash = location.hash, active: Element | null = document.activeElement): 'yes' | 'wait' | 'no' {
+  if (/^#\/(editor|onboarding)/.test(hash)) return 'no';
+  return active?.matches('input, textarea, select, [contenteditable]') ? 'wait' : 'yes';
+}
+
 /** Calls `onRestored` after Babylon rebuilt the context; reloads when it never comes back. */
 export function installContextLossRecovery(engine: AbstractEngine, onRestored: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -49,12 +59,12 @@ export function installContextLossRecovery(engine: AbstractEngine, onRestored: (
     const now = Date.now();
     stats.reloads = stats.reloads.filter(time => now - time < RELOAD_WINDOW_MS);
     if (stats.reloads.length >= MAX_RELOADS_PER_WINDOW) {
-      console.error('[ContextLoss] WebGL context not restored, reload limit reached');
+      console.error('[ContextLoss] reload limit reached');
       return;
     }
     stats.reloads.push(now);
     saveStats();
-    console.warn('[ContextLoss] WebGL context not restored, reloading');
+    console.warn('[ContextLoss] reloading');
     location.reload();
   };
   const onVisible = () => {
@@ -79,6 +89,13 @@ export function installContextLossRecovery(engine: AbstractEngine, onRestored: (
     if (timer) { clearTimeout(timer); timer = null; }
     if (waitingForVisible) { waitingForVisible = false; document.removeEventListener('visibilitychange', onVisible); }
     onRestored();
+    const complete = () => {
+      timer = null;
+      const answer = reloadAfterRestore();
+      if (answer === 'yes') reload();
+      else if (answer === 'wait') timer = setTimeout(complete, 2000);
+    };
+    timer = setTimeout(complete, 200);
   });
 
   return () => {

@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.5.108 · Grafikverlust behoben und Pakete aktualisiert (26.12.2026)
+
+- Verliert der Browser kurz den Zugriff auf die Grafikkarte, fehlten danach Böden und Wände. Das Dashboard lädt sich jetzt von selbst neu, aber nicht während einer Eingabe und nie im Editor.
+- Im Testmodus mit WebGPU und Aufzeichnung dreht sich der Lichtschein der Lampen wieder mit der Kamera.
+- React Router 7 und aktuelle Bauwerkzeuge schließen die letzten sechs gemeldeten Schwachstellen.
+
 ## 0.5.107 · Natürlichere Lichter und viele Korrekturen (26.12.2026)
 
 **Bild**

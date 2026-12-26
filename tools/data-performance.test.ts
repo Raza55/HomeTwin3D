@@ -5,8 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { icons } from 'lucide-react';
 import { NullEngine, Scene, MeshBuilder, StandardMaterial } from '@babylonjs/core';
 import { ExteriorMeshPool } from '../src/babylon/ExteriorMeshPool';
+import { reloadAfterRestore } from '../src/babylon/ContextLossRecovery';
 import { fetchHistory } from '../src/services/haHistoryApi';
-import { setActiveHAConnection, type HALike } from '../src/services/haWebSocket';
+import { HAConnection, setActiveHAConnection, type HALike } from '../src/services/haWebSocket';
 import { computeGraphGeometry } from '../src/utils/graphGeometry';
 import { iconLoaders } from '../src/services/iconLoaders.generated';
 import { loadLucideIcon } from '../src/services/lucideIcons';
@@ -310,4 +311,54 @@ test('a reconnect neither rewrites the config nor skips the snapshot signal', as
   // object; it has to wait for the commit that passes the new one.
   assert.doesNotMatch(initial.slice(0, initial.indexOf('refreshQuickStates')), /notifyEntityStates\(\)/, 'no broadcast before the snapshot render commits');
   assert.match(source, /useEffect\(\(\) => \{\s*if \(!snapshotSignalRef\.current\) return;\s*snapshotSignalRef\.current = false;\s*notifyEntityStates\(\);\s*\}\);/, 'post-commit broadcast effect');
+});
+
+test('a subscription Home Assistant refuses after a restart is sent again', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const globals = globalThis as Record<string, unknown>;
+  const before = { WebSocket: globals.WebSocket, window: globals.window };
+  const sent: Array<{ id: number; type: string }> = [];
+  let socket: { onmessage(event: { data: string }): void };
+  class FakeSocket {
+    static OPEN = 1;
+    readyState = 1;
+    onmessage!: (event: { data: string }) => void;
+    constructor() { socket = this as never; }
+    send(text: string) { sent.push(JSON.parse(text)); }
+    close() {}
+  }
+  globals.WebSocket = FakeSocket;
+  globals.window = { location: { protocol: 'http:', href: 'http://localhost/' }, setTimeout, clearTimeout, setInterval, clearInterval };
+  const answer = (message: object) => socket.onmessage({ data: JSON.stringify(message) });
+  const subscriptions = () => sent.filter(message => message.type === 'calendar/event/subscribe');
+  try {
+    const connection = new HAConnection({ url: 'http://ha.example', port: 8123, token: 'qa', receiveStates: false }, {} as never);
+    connection.connect();
+    answer({ type: 'auth_required' }); answer({ type: 'auth_ok' });
+    const events: unknown[] = [];
+    const stop = connection.subscribe({ type: 'calendar/event/subscribe' }, event => events.push(event));
+    assert.equal(subscriptions().length, 1);
+    answer({ type: 'result', id: subscriptions()[0].id, success: false, error: { message: 'not loaded' } });
+    context.mock.timers.tick(5000);
+    assert.equal(subscriptions().length, 2);
+    answer({ type: 'result', id: subscriptions()[1].id, success: false });
+    context.mock.timers.tick(5000);
+    assert.equal(subscriptions().length, 2, 'the pause grows');
+    context.mock.timers.tick(5000);
+    assert.equal(subscriptions().length, 3);
+    answer({ type: 'result', id: subscriptions()[2].id, success: true });
+    answer({ type: 'event', id: subscriptions()[2].id, event: { events: [] } });
+    assert.deepEqual(events, [{ events: [] }]);
+    stop();
+    connection.dispose();
+  } finally { Object.assign(globals, before); }
+});
+
+test('a restored graphics context reloads the board, but not the editor or while typing', () => {
+  const element = (editable: boolean) => ({ matches: () => editable }) as unknown as Element;
+  assert.equal(reloadAfterRestore('#/board', null), 'yes');
+  assert.equal(reloadAfterRestore('#/', element(false)), 'yes');
+  assert.equal(reloadAfterRestore('#/board', element(true)), 'wait');
+  assert.equal(reloadAfterRestore('#/editor', null), 'no');
+  assert.equal(reloadAfterRestore('#/onboarding', null), 'no');
 });

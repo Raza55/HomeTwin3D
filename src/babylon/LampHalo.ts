@@ -65,6 +65,10 @@ function haloSource(scene: Scene): Mesh {
   return mesh;
 }
 
+export function hasVisibleLampHalo(scene: Scene): boolean {
+  return !!sources.get(scene)?.instances.some(halo => halo.isEnabled());
+}
+
 /** The lamp can hang below a scaled model root; the halo itself has no parent. */
 function placeHalo(halo: InstancedMesh, lamp: PointLight | SpotLight): void {
   lamp.computeTransformedInformation();

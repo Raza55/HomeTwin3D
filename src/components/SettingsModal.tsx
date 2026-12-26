@@ -1,6 +1,6 @@
 // Modified for HomeTwin3D: project repository link. See ORIGIN.md.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import {
   Server, Palette, Box, Wrench, ChevronLeft, ChevronRight, X,
   Compass, Github, Upload, RefreshCw, AlertTriangle, Clapperboard,

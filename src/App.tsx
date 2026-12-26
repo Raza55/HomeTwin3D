@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router';
 import { DemoModeProvider } from './contexts/DemoModeContext';
 import { SimulationModeProvider, useSimulationMode } from './contexts/SimulationModeContext';
 import { CameraControlsProvider } from './contexts/CameraControlsContext';

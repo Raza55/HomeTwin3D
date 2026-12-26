@@ -10,6 +10,7 @@ import WaterLeakMarkers from '../src/components/WaterLeakMarkers';
 import ApplianceMarkers from '../src/components/ApplianceMarkers';
 import TVDialControl from '../src/components/TVDialControl';
 import BlindQuickControls from '../src/components/BlindQuickControls';
+import DisplayModal from '../src/components/DisplayModal';
 import DoorStatus from '../src/components/DoorStatus';
 import { TV_DIAL_AUTOMATION } from '../src/services/tvDial';
 import { LIVING_ROOM_TV } from '../src/services/tvMedia';
@@ -164,8 +165,29 @@ export async function runMarkerTests() {
     check(!doorNode.rotationQuaternion || doorNode.rotationQuaternion.equals(Quaternion.Identity()), 'door without state keeps its pose');
     await new Promise<void>(resolve => setTimeout(() => { snapshot.apply!(); resolve(); }, 0)); await settle();
     check(doorNode.rotationQuaternion && !doorNode.rotationQuaternion.equals(Quaternion.Identity()), 'snapshot broadcast must pose an open door');
+
+    // A temperature set right before the dialog closes is sent, not dropped.
+    const thermostat = 'climate.test_thermostat', temperatures: number[] = [];
+    const warm = (temperature: number) => ({ [thermostat]: state(thermostat, 'heat', { temperature, min_temp: 7, max_temp: 30, current_temperature: 20 }) });
+    const nothing = async () => {};
+    const dialog = (states: Record<string, HAState>) => <DisplayModal visible={true} states={states} onClose={() => {}}
+      display={{ id: 'display', label: 'Thermostat', sources: [{ entityId: thermostat }] } as never}
+      onSetTemperature={(_, value) => { temperatures.push(value); }} onSetHvacMode={nothing} onMediaTurnOn={nothing} onMediaTurnOff={nothing}
+      onMediaPlayPause={nothing} onMediaStop={nothing} onMediaSetVolume={nothing} onMediaSelectSource={nothing} onToggle={nothing} />;
+    render(dialog(warm(20))); await settle();
+    const dial = [...host.querySelectorAll('svg')].find(svg => svg.getAttribute('viewBox')?.startsWith('0 0 220'))!;
+    check(dial, 'thermostat dial must render');
+    const box = dial.getBoundingClientRect();
+    const point = (type: string, target: Element) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: box.left + box.width * .9, clientY: box.top + box.height * .5 }));
+    dial.querySelectorAll('*').forEach(part => point('pointerdown', part));
+    point('pointermove', dial); await settle();
+    render(dialog(warm(21))); await settle(); // an update meanwhile must not reset the dial
+    check(temperatures.length === 0, 'the dial waits before sending');
+    render(null);
+    check(temperatures.length === 1 && temperatures[0] > 21, 'closing the dialog must send the pending temperature: ' + temperatures);
+
     render(null);
     check(!isEntityStateWatched(water) && !isEntityStateWatched(id), 'all interests must clean up');
-    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls, door snapshot';
+    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls, door snapshot, thermostat';
   } finally { root.unmount(); scene.dispose(); engine.dispose(); host.remove(); }
 }

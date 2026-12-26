@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { HashRouter } from 'react-router-dom';
+import { HashRouter } from 'react-router';
 import { registerSW } from 'virtual:pwa-register';
 import { isPhoneRoute, startSharedInstallation, watchSharedUpdates } from './services/sharedStore';
 import { reloadOnce, watchBuildUpdates } from './services/buildWatch';
@@ -71,7 +71,7 @@ void startSharedInstallation({
   }
   createRoot(root).render(
     <StrictMode>
-      <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <HashRouter>
         <App />
       </HashRouter>
     </StrictMode>,

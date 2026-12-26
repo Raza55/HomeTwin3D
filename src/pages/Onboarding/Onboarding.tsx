@@ -1,6 +1,6 @@
 // Modified for HomeTwin3D: project repository link. See ORIGIN.md.
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Sun, Moon, Github } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useDemoMode } from '../../contexts/DemoModeContext';

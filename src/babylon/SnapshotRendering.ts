@@ -3,6 +3,7 @@ import { Constants } from '@babylonjs/core/Engines/constants.js';
 import type { WebGPUEngine } from '@babylonjs/core/Engines/webgpuEngine.js';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
 import type { Scene } from '@babylonjs/core/scene.js';
+import { hasVisibleLampHalo } from './LampHalo';
 
 /**
  * WebGPU snapshot rendering: the frame's GPU commands are recorded once as
@@ -24,6 +25,9 @@ import type { Scene } from '@babylonjs/core/scene.js';
  * stale (mirror refresh, door moved) recording pauses for that frame, the
  * target renders normally, and recording restarts. Camera-dependent targets
  * (glow, glass transmission) keep rendering every frame.
+ *
+ * Lamp halos face the camera, which a replay cannot do. Turning the view by more
+ * than a few degrees therefore records again while a halo is visible.
  *
  * `?snapshot=1` enables it (WebGPU only, i.e. with `?engine=webgpu`); `?snapshot=0` disables.
  */
@@ -75,6 +79,9 @@ function idleShadowMaps(scene: Scene): Set<unknown> {
 /** A stale target that still has not rendered after this many paused frames is skipped anyway. */
 const MAX_PENDING_FRAMES = 10;
 
+/** Cosine of 12 degrees: up to that angle a halo's foreshortening (2 %) is invisible. */
+const HALO_TURN = .978;
+
 /** Compiles and async textures settle before the first recording. */
 const START_DELAY_MS = 3000;
 
@@ -99,6 +106,19 @@ export function setupSnapshotRendering(scene: Scene, engine: AbstractEngine): Sn
   }, START_DELAY_MS);
   const added = scene.onNewMeshAddedObservable.add(invalidate);
   const removed = scene.onMeshRemovedObservable.add(invalidate);
+
+  // View direction of the last recording (third column of the view matrix).
+  const recorded = [0, 0, 0];
+  const turned = () => {
+    const view = scene.activeCamera?.getViewMatrix().m;
+    if (!view) return false;
+    const same = view[2] * recorded[0] + view[6] * recorded[1] + view[10] * recorded[2] >= HALO_TURN;
+    return !same && hasVisibleLampHalo(scene);
+  };
+  const rememberView = () => {
+    const view = scene.activeCamera?.getViewMatrix().m;
+    if (view) { recorded[0] = view[2]; recorded[1] = view[6]; recorded[2] = view[10]; }
+  };
 
   /** Stale on-demand targets and one-off captures that must render outside the snapshot. */
   const pendingTargets = (onDemand: SkippableTarget[]) => {
@@ -135,8 +155,10 @@ export function setupSnapshotRendering(scene: Scene, engine: AbstractEngine): Sn
         paused = false;
         engine.snapshotRenderingMode = Constants.SNAPSHOTRENDERING_FAST;
         engine.snapshotRendering = true;
-      } else if (resetPending) {
+        rememberView();
+      } else if (resetPending || turned()) {
         webgpu.snapshotRenderingReset();
+        rememberView();
       }
       resetPending = false;
     },

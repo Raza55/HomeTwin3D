@@ -25,7 +25,7 @@ import DoorMarkers from '../../components/DoorMarkers';
 import VacuumTracker from '../../components/VacuumTracker';
 import VacuumMarkers from '../../components/VacuumMarkers';
 import { lazy, Suspense, useRef, useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Blinds, Crosshair, DoorOpen, Fan, Flame, Footprints, Lightbulb, Move3d, Orbit, Image as ImageIcon, Tv, WashingMachine, Zap } from 'lucide-react';
 import { MarkerCategoryScope } from '../../components/useMapMarkers';
 import { MARKER_CATEGORIES, getMarkerLayer, type MarkerCategory } from '../../babylon/MarkerLayer';

@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { ShoppingCart, CalendarDays, House, Box, ArrowUpRight, RefreshCw, WifiOff, Settings2, Lightbulb, DoorOpen, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useSimulationMode } from '../../contexts/SimulationModeContext';

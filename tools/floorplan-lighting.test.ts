@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NullEngine, Scene, MeshBuilder, StandardMaterial, Color3, Ray, Vector3 } from '@babylonjs/core';
+import { NullEngine, Scene, MeshBuilder, StandardMaterial, Color3, PointLight, Ray, TransformNode, Vector3 } from '@babylonjs/core';
+import { createLampHalo, updateLampHalo } from '../src/babylon/LampHalo';
 import { createFloorplanLightRig, applyFloorplanLightState, emitterFlux, configureFloorplanLightInfluence, floorplanLightState } from '../src/babylon/FloorplanLighting';
 import type { LightConfig } from '../src/types';
 import { bindFloorplanMeshes } from '../src/babylon/FloorplanBindings';
@@ -166,4 +167,17 @@ test('appliance binary mapping and detail entities survive import and binding ba
  const restored=importFloorplanBindings(mergeFloorplan({location:{latitude:0,longitude:0},lights:[]},empty),JSON.parse(exportFloorplanBindings(config)));
  assert.equal(restored.smartDevices![0].entityId,'binary_sensor.washer_running');
  assert.equal(restored.smartDevices![0].appliance!.programEntityId,'select.program');
+});
+
+test('halos sit at the lamp of a scaled model and ignore fog', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const root = new TransformNode('root', scene); root.scaling.setAll(2); root.computeWorldMatrix(true);
+    const lamp = new PointLight('lamp', new Vector3(1, 2, 3), scene); lamp.parent = root;
+    const source = { kind: 'point' as const, position: { x: 1, y: 2, z: 3 }, lumens: 1000, range: 8 };
+    const halo = createLampHalo(scene, lamp, source, 1);
+    updateLampHalo(halo, lamp, source, Color3.White(), 1);
+    assert.deepEqual(halo.position.asArray(), [2, 4, 6]);
+    assert.equal(halo.material!.fogEnabled, false);
+  } finally { scene.dispose(); engine.dispose(); }
 });

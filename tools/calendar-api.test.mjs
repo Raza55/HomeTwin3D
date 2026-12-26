@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createApi, joinDescription, normalizeInput, splitDescription } from '../3dash-addon/calendar-api.mjs';
+import http from 'node:http';
+import { connectHA, startServer, createApi, joinDescription, normalizeInput, splitDescription } from '../3dash-addon/calendar-api.mjs';
 
 /** In-memory Home Assistant with one Local Calendar. */
 function fakeHA() {
@@ -219,4 +220,65 @@ test('iCalendar feed: read-only token, person filter, escaping and folding', asy
   const long = buildIcs([{ uid: 'u', start: '2026-10-28', end: '2026-10-29', summary: 'Ä'.repeat(60) }], { now: new Date(0) });
   for (const line of long.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75, line);
   assert.match(long, /SUMMARY:Ä+\r\n Ä+/);
+});
+
+test('an update clears location and description that were removed', async () => {
+  const ha = fakeHA();
+  const updates = [];
+  const request = ha.request;
+  ha.request = async msg => { if (msg.type.endsWith('/update')) updates.push(msg.event); return request(msg); };
+  const handle = createApi({ ha, apiToken: 'secret-token' });
+  await call(handle, 'POST', '/api/calendar/events', { body: { summary: 'Treffen', start: '2026-11-03T15:00', location: 'Halle', description: 'Notiz' } });
+  await call(handle, 'POST', '/api/calendar/events', { body: { uid: 'u1', summary: 'Treffen', start: '2026-11-03T15:00', location: '', description: '' } });
+  assert.equal(updates[0].location, '');
+  assert.equal(updates[0].description, '');
+});
+
+test('feed: a failing calendar keeps its last events; without any the feed fails as a whole', async () => {
+  const ha = fakeHA();
+  const handle = createApi({ ha, apiToken: 'secret-token', feedToken: 'feed' });
+  await call(handle, 'POST', '/api/calendar/events', { body: { summary: 'Treffen', start: '2026-11-03T15:00' } });
+  const feed = h => call(h, 'GET', '/api/calendar/feed.ics', { headers: {}, query: { token: 'feed' } });
+  assert.match((await feed(handle)).raw, /SUMMARY:Treffen/);
+  ha.snapshot = async () => { throw new Error('integration failed'); };
+  const stale = await feed(handle);
+  assert.equal(stale.status, 200);
+  assert.match(stale.raw, /SUMMARY:Treffen/);
+  assert.equal((await feed(createApi({ ha, apiToken: 'secret-token', feedToken: 'feed' }))).status, 502);
+});
+
+test('server: an invalid address is refused and split characters stay intact', async () => {
+  const seen = [];
+  const server = startServer({ port: 0, handle: async req => { seen.push(req.body); return { status: 200, body: {} }; } });
+  await new Promise(resolve => server.once('listening', resolve));
+  const { port } = server.address();
+  const send = (path, parts = []) => new Promise((resolve, reject) => {
+    const req = http.request({ port, host: '127.0.0.1', path, method: parts.length ? 'POST' : 'GET' }, res => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    (async () => { for (const part of parts) { req.write(part); await new Promise(r => setTimeout(r, 30)); } req.end(); })();
+  });
+  try {
+    assert.equal(await send('//[/../api/calendar'), 400);
+    const bytes = Buffer.from('{"summary":"Prüfung"}'), cut = bytes.indexOf(0xc3) + 1;
+    assert.equal(await send('/api/calendar/events', [bytes.subarray(0, cut), bytes.subarray(cut)]), 200);
+    assert.deepEqual(seen, [{ summary: 'Prüfung' }]);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+test('a Home Assistant that accepts but never answers does not block later requests', async () => {
+  let sockets = 0;
+  class SilentThenReady {
+    constructor() { if (++sockets > 1) queueMicrotask(() => this.onmessage({ data: '{"type":"auth_required"}' })); }
+    send(text) {
+      const msg = JSON.parse(text);
+      queueMicrotask(() => this.onmessage({ data: JSON.stringify(msg.type === 'auth' ? { type: 'auth_ok' } : { type: 'result', id: msg.id, success: true, result: 'ok' }) }));
+    }
+    close() { setTimeout(() => this.onclose(), 5); }
+  }
+  const ha = connectHA({ url: 'ws://test', token: 't', WebSocketImpl: SilentThenReady, handshakeMs: 20 });
+  await assert.rejects(ha.request({ type: 'x' }), /did not answer/);
+  assert.equal(await ha.request({ type: 'x' }), 'ok');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(await ha.request({ type: 'x' }), 'ok', 'the late close of the first socket is ignored');
+  assert.equal(sockets, 2);
 });

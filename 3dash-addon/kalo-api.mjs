@@ -15,6 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[0-9]{1,15}$/;              // billing/residential unit ids are numeric
 const MAX_BODY = 2 * 1024 * 1024;
 const CACHE_MS = 6 * 60 * 60 * 1000;     // KALO updates once a month; 6 h is plenty
+const RETRY_MS = 15 * 60 * 1000;         // after a failure: no new portal login for a while
 const TYPES = { HEAT: 'heat', WARM_WATER: 'warmWater' };
 
 async function bounded(response, max) {
@@ -68,7 +69,7 @@ export function createKaloHandler({
 }) {
   const configured = UUID.test(residentId) && ID.test(String(billingUnit)) && UUID.test(occupancyId)
     && ID.test(String(residentialUnit)) && !!username && !!password;
-  const state = { accessToken: '', accessExpiry: 0, authing: null, data: null, dataAt: 0, loading: null };
+  const state = { accessToken: '', accessExpiry: 0, authing: null, data: null, dataAt: 0, failedAt: -Infinity, loading: null };
 
   async function accessToken() {
     if (state.accessToken && state.accessExpiry - now() > 30000) return state.accessToken;
@@ -95,6 +96,11 @@ export function createKaloHandler({
   async function consumption() {
     if (state.data && now() - state.dataAt < CACHE_MS) return state.data;
     if (state.loading) return state.loading;
+    // Several boards ask at once; repeated logins during an outage could lock the account.
+    if (now() - state.failedAt < RETRY_MS) {
+      if (state.data) return state.data;
+      throw Error('recent_failure');
+    }
     const base = `/residents/${residentId}/billing-units/${billingUnit}`;
     state.loading = (async () => {
       const [details, report] = await Promise.all([
@@ -105,7 +111,12 @@ export function createKaloHandler({
       state.dataAt = now();
       return state.data;
     })();
-    try { return await state.loading; } finally { state.loading = null; }
+    try { return await state.loading; } catch (error) {
+      state.failedAt = now();
+      // The values change once a month: the last ones (with their date) beat an error.
+      if (state.data) return state.data;
+      throw error;
+    } finally { state.loading = null; }
   }
 
   let active = 0;
@@ -113,6 +124,7 @@ export function createKaloHandler({
     const headers = { 'cache-control': 'no-store, private', 'x-content-type-options': 'nosniff' };
     const reply = (status, body) => { res.writeHead(status, { ...headers, 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.method !== 'GET') return reply(405, { error: 'method' });
+    if (!URL.canParse(req.url, 'http://localhost')) return reply(400, { error: 'address' });
     const request = new URL(req.url, 'http://localhost');
     if (!['/api/kalo/consumption', '/api/kalo/status'].includes(request.pathname)) return reply(404, { error: 'not_found' });
     if (active >= 4) return reply(429, { error: 'busy' });

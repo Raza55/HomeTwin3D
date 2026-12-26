@@ -926,7 +926,7 @@ interface Routes {
 }
 
 const ROUTES_KEY = 'hometwin:birdRoutes';
-const NO_FLY = /wildlife|sky|marker|touch|hitbox|glow|blob|rain|snow|splash|cloud|lightning|bulb_|energy/i;
+const NO_FLY = /wildlife|sky|marker|touch|hitbox|glow|halo|blob|rain|snow|splash|cloud|lightning|bulb_|energy/i;
 
 /**
  * Checks candidate sky points, their connections and the landing approaches against the scene

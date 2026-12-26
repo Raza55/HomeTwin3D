@@ -125,3 +125,16 @@ test('shared budget limits checks, refresh is cached, and round robin does not s
     for (const key of keys) assert.equal(f.visibility.visible(key, f.point, 2262), true);
   } finally { f.scene.dispose(); f.engine.dispose(); }
 });
+
+test('at the idle floor rate every icon follows a moved wall within one update', () => {
+  const f = setup();
+  const keys = Array.from({ length: 12 }, () => ({}));
+  const see = (now: number) => keys.map(key => f.visibility.visible(key, f.point, now));
+  try {
+    for (let frame = 0; frame < 12; frame++) { see(frame); f.visibility.update(frame); }
+    assert.ok(see(12).every(visible => !visible));
+    f.wall.position.x = 10; f.wall.computeWorldMatrix(true);
+    f.visibility.update(512);
+    assert.ok(see(512).every(visible => visible));
+  } finally { f.scene.dispose(); f.engine.dispose(); }
+});

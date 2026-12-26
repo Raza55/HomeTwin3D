@@ -382,3 +382,29 @@ test('a config publish from a page that skipped the model keeps the model marked
     assert.equal(phone.values.get('shared:modelRevision'), '2');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('a reset with PIN never publishes the emptied configuration', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'hometwin-reset-'));
+  const middleware = createSharedStoreMiddleware({ base: '/HomeTwin3D/', dir, pin: 'pin1' });
+  const server = createServer((req, res) => middleware(req, res, () => { res.statusCode = 404; res.end(); }));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  (globalThis as { __BASE?: string }).__BASE = `http://127.0.0.1:${(server.address() as { port: number }).port}/HomeTwin3D/`;
+  const a = browser(); use(a);
+  try {
+    const shared = await import('../src/services/sharedStore');
+    const configApi = await import('../src/services/configApi');
+    a.values.set('config', JSON.stringify({ location: { latitude: 0, longitude: 0 }, lights: [], rooms: [{ id: 'bath', label: 'Bad' }], onboarding: { completed: true } }));
+    shared.setSharedPin('pin1');
+    assert.equal((await shared.publishShared(true)).kind, 'published');
+    configApi.updateConfig({ rooms: [{ id: 'bath', label: 'Neu' }] });
+    await configApi.resetConfig();
+    configApi.updateConfig({ rooms: [] }); // first step of the new onboarding
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const state = await shared.fetchSharedState();
+    assert.ok(state && state !== 'unavailable');
+    assert.equal(state.revision, 1);
+    assert.deepEqual(state.config.rooms, [{ id: 'bath', label: 'Bad' }]);
+    assert.equal(shared.getSharedPin(), '');
+    assert.equal(shared.hasPendingSharedChanges(), false);
+  } finally { server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
+});

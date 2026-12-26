@@ -137,7 +137,7 @@ export async function runMarkerTests() {
     await settle();
     check(host.textContent?.includes('Alle aufwachen'), 'closed shutters must offer wake-up action');
     states['cover.other'] = state('cover.other', 'opening', { supported_features: 15 }); await signal('cover.other');
-    check(host.querySelector<HTMLButtonElement>('.blind-sleep-button')?.disabled && host.textContent?.includes('Rollos fahren'), 'other shutters must update batch movement lock');
+    check(host.querySelector<HTMLButtonElement>('.blind-sleep-button')?.disabled === false && host.textContent?.includes('Alle stoppen'), 'moving shutters must turn the batch button into a stop button');
     // A state snapshot (connect or reconnect) changes neither config nor connected:
     // only the broadcast signal tells the door rigs to re-pose.
     const doorEntity = 'input_boolean.test_door';

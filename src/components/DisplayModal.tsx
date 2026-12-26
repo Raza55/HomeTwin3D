@@ -168,9 +168,12 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
   const svgRef = useRef<SVGSVGElement>(null);
   const dragging = useRef(false);
   const commitTimer = useRef<ReturnType<typeof setTimeout>>();
+  /** Sends the temperature that is set here but not sent yet. */
+  const commit = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (!climateState) return;
+    // An update arriving while the user turns the dial must not move it back.
+    if (!climateState || dragging.current || commit.current) return;
     const t = climateState.attributes.temperature;
     if (typeof t === 'number') setTargetTemp(t);
     const m = climateState.state;
@@ -184,12 +187,12 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
     );
     setTargetTemp(clamped);
     clearTimeout(commitTimer.current);
-    commitTimer.current = setTimeout(() => {
-      onSetTemperature(entityId, clamped);
-    }, 500);
+    commit.current = () => { commit.current = null; onSetTemperature(entityId, clamped); };
+    commitTimer.current = setTimeout(() => commit.current?.(), 500);
   }, [entityId, onSetTemperature, climateState]);
 
-  useEffect(() => () => clearTimeout(commitTimer.current), []);
+  // Closing the dialog right after a change sends it instead of dropping it.
+  useEffect(() => () => { clearTimeout(commitTimer.current); commit.current?.(); }, []);
 
   const handleHvacMode = useCallback((mode: string) => {
     setHvacMode(mode);

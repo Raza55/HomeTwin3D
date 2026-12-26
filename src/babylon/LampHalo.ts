@@ -53,6 +53,7 @@ function haloSource(scene: Scene): Mesh {
   material.alphaMode = Constants.ALPHA_ONEONE;
   material.disableDepthWrite = true;
   material.backFaceCulling = false;
+  material.fogEnabled = false; // Added light: fog would turn the transparent edge into a visible square.
   const mesh = CreatePlane('lamp-halo', { size: 1 }, scene);
   mesh.material = material;
   mesh.isVisible = false; // Only the instances are drawn.
@@ -64,13 +65,19 @@ function haloSource(scene: Scene): Mesh {
   return mesh;
 }
 
+/** The lamp can hang below a scaled model root; the halo itself has no parent. */
+function placeHalo(halo: InstancedMesh, lamp: PointLight | SpotLight): void {
+  lamp.computeTransformedInformation();
+  halo.position.copyFrom(lamp.getAbsolutePosition());
+}
+
 export function createLampHalo(scene: Scene, lamp: PointLight | SpotLight, source: FloorplanEmitter, scale: number): InstancedMesh {
   const halo = haloSource(scene).createInstance(`lamp-halo:${lamp.name}`);
   const flux = Math.sqrt(Math.min(1, source.lumens / FULL_FLUX));
   halo.metadata = { lampHalo: true };
   halo.isPickable = false;
   halo.billboardMode = 7; // TransformNode.BILLBOARDMODE_ALL
-  halo.position.copyFrom(lamp.position);
+  placeHalo(halo, lamp);
   halo.scaling.setAll((BASE_SIZE + FLUX_SIZE * flux) * scale);
   halo.instancedBuffers.color = new Color4(0, 0, 0, 1);
   halo.setEnabled(false);
@@ -85,7 +92,7 @@ export function updateLampHalo(halo: InstancedMesh, lamp: PointLight | SpotLight
     const flux = Math.sqrt(Math.min(1, source.lumens / FULL_FLUX));
     const strength = (MIN_STRENGTH + (MAX_STRENGTH - MIN_STRENGTH) * flux) * factor ** 1.5;
     (halo.instancedBuffers.color as Color4).set(color.r * strength, color.g * strength, color.b * strength, 1);
-    halo.position.copyFrom(lamp.position);
+    placeHalo(halo, lamp);
   }
   if (halo.isEnabled(false) !== enabled) halo.setEnabled(enabled);
 }

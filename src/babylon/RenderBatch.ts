@@ -117,6 +117,9 @@ export function batchStaticRendering(scene: Scene, meshes: AbstractMesh[], floor
   return set;
 }
 
+/** Shared by all sets: a rebuilt set must never repeat the version of the one it replaces. */
+let lastVersion = 0;
+
 class RenderBatchSetImpl implements RenderBatchSet {
   private batches: RenderBatch[] = [];
   private sourceToBatch = new Map<AbstractMesh, RenderBatch>();
@@ -211,7 +214,7 @@ class RenderBatchSetImpl implements RenderBatchSet {
 
   private markChanged(): void {
     this.candidatesDirty = true;
-    this.version++;
+    this.version = ++lastVersion;
   }
 
   private getCandidates(): AbstractMesh[] {

@@ -268,3 +268,24 @@ test('legacy assessment titles display as ÜL and both title prefixes yield the 
   assert.equal(assessmentSubject('ÜL: Mathematik'), 'Mathematik');
   assert.equal(assessmentSubject('LK: Englisch'), 'Englisch');
 });
+
+test('an update clears a removed location; ending a series replaces it by one appointment', async () => {
+  const { calendarBackend } = await import('../src/services/calendar/haCalendar.ts');
+  const calls = [];
+  const backend = calendarBackend({ subscribe() {}, request: async data => {
+    calls.push(data);
+    return data.type === 'get_states' ? [{ entity_id: 'calendar.family', attributes: { supported_features: 7 } }] : null;
+  } });
+  await backend.calendars();
+  calls.length = 0;
+  const draft = { summary: 'Training', start: now, end: new Date(+now + 3600000), allDay: false, location: '', description: '' };
+  const series = { uid: 's1', calendar: 'calendar.family', rrule: 'FREQ=WEEKLY', recurrenceId: '20261007T190000', location: 'Halle' };
+  await backend.update(series, draft, 'this');
+  assert.equal(calls[0].type, 'calendar/event/update');
+  assert.equal(calls[0].event.location, '');
+  await backend.update(series, { ...draft, rrule: 'FREQ=DAILY' }, 'all');
+  assert.equal(calls[1].type, 'calendar/event/update');
+  await backend.update(series, draft, 'all');
+  assert.deepEqual(calls.slice(2).map(c => c.type), ['calendar/event/create', 'calendar/event/delete']);
+  assert.equal(calls[3].uid, 's1');
+});

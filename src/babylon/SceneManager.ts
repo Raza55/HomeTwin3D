@@ -13,6 +13,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
 import { Logger } from '@babylonjs/core/Misc/logger.js';
 import { Tools } from '@babylonjs/core/Misc/tools.js';
 import { Scene } from '@babylonjs/core/scene.js';
+import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration.js';
 import type { Node as SceneNode } from '@babylonjs/core/node.js';
 import './babylonSideEffects';
 import { batchStaticSunShadows } from './ShadowCasterBatch';
@@ -50,6 +51,8 @@ export interface SceneContext {
   highlightLayer: HighlightLayer | null;
   /** Wake the render loop for external changes (e.g. Home Assistant events). */
   requestRender: () => void;
+  /** Draw the next frame without keeping the idle frame rate up afterwards. */
+  requestFrame: () => void;
   /**
    * True after `quietMs` without input (and, unless `ignoreChanges`, without
    * visible changes). Used to schedule background work that may block a frame.
@@ -222,6 +225,12 @@ export function createScene(
   if (!engine.isWebGPU) (engine as Engine).disableUniformBuffers = uniformBufferLightLimit === 0;
 
   const scene = new Scene(engine);
+  // Strong lamps used to clip channel by channel: warm light on wood turned plain yellow
+  // and white furniture lost its shape. The neutral curve leaves everything below about
+  // three quarters of full brightness as it is and only rolls off the light above.
+  // Part of the material shaders, so there is no extra pass.
+  scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL;
+  scene.imageProcessingConfiguration.toneMappingEnabled = true;
   if (uniformBufferLightLimit) capMaterialLights(scene, uniformBufferLightLimit);
   scene.clearColor = new Color4(0.04, 0.055, 0.1, 1);
 
@@ -299,6 +308,8 @@ export function createScene(
   const wakeStats: WakeStats = { input: {}, requests: 0, markerRequests: 0, viewMoves: 0, changes: {} };
   scene.metadata = { ...scene.metadata, wakeStats };
   const requestRender = () => { lastChange = lastRequest = performance.now(); snapshot?.invalidate(); wakeStats.requests++; wakeLoop(); };
+  // A changed value on a display needs only the frame that shows it.
+  const requestFrame = () => { lastChange = performance.now(); followUpFrames = Math.max(followUpFrames, CHANGE_FOLLOW_UP_FRAMES); snapshot?.invalidate(); wakeStats.requests++; wakeLoop(); };
   setMarkerRenderRequest(scene, () => { wakeStats.markerRequests++; requestRender(); });
   const isStatic = (quietMs = 3000, ignoreChanges = false) => {
     const now = performance.now();
@@ -425,7 +436,7 @@ export function createScene(
     engine.dispose();
   }
 
-  return { engine, scene, camera, hemiLight, sunLight, glowLayer, highlightLayer, requestRender, isStatic, dispose };
+  return { engine, scene, camera, hemiLight, sunLight, glowLayer, highlightLayer, requestRender, requestFrame, isStatic, dispose };
 }
 
 /**

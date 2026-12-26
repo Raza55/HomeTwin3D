@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { VisibleScreenUpdates } from '../src/babylon/VisibleScreenUpdates';
-import { Mesh, NullEngine, Scene, StandardMaterial } from '@babylonjs/core';
+import { Color3, Mesh, MeshBuilder, NullEngine, Scene, StandardMaterial } from '@babylonjs/core';
 import type { DisplayMeshEntry } from '../src/babylon/DisplayMeshFactory';
 
 function environment(t: test.TestContext) {
@@ -159,4 +159,25 @@ test('TV updates retain completed artwork during refresh, pause hidden work and 
     env.visibility(true); env.visibility(false);
     assert.equal(uploads, disposedUploads); assert.equal(env.timers.size, 0);
   } finally { plane.dispose(); const owner = scene; owner.dispose(); engine.dispose(); }
+});
+
+test('a finished display animation leaves rotation, position and brightness as they were', async () => {
+  const { setDisplayAnimation } = await import('../src/babylon/DisplayMeshFactory');
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const plane = MeshBuilder.CreatePlane('display', {}, scene), material = new StandardMaterial('display', scene);
+    material.emissiveColor = new Color3(.8, .8, .8);
+    const config = { position: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } };
+    plane.position.y = 1; plane.rotation.z = .25;
+    const entry = { plane, material, config } as unknown as DisplayMeshEntry;
+    for (const animation of ['spin', 'bounce', 'glow'] as const) {
+      setDisplayAnimation(entry, animation);
+      await new Promise(resolve => setTimeout(resolve, 40));
+      scene.onBeforeRenderObservable.notifyObservers(scene);
+      setDisplayAnimation(entry, undefined);
+      assert.equal(plane.rotation.z, .25, animation);
+      assert.equal(plane.position.y, 1, animation);
+      assert.ok(material.emissiveColor.equals(new Color3(.8, .8, .8)), animation);
+    }
+  } finally { scene.dispose(); engine.dispose(); }
 });

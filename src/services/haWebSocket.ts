@@ -28,6 +28,8 @@ export interface HALike {
   dispose(): void;
 }
 
+interface Subscription { msg: Record<string, unknown>; onEvent: (event: unknown) => void; id: number | null; failures: number; retry?: ReturnType<typeof setTimeout> }
+
 /** Module-level reference to the active HA connection (set by Dashboard). */
 let activeConnection: HALike | null = null;
 export function setActiveHAConnection(conn: HALike | null) { activeConnection = conn; }
@@ -139,7 +141,7 @@ export class HAConnection {
     timer: ReturnType<typeof setTimeout>;
   }>();
   /** Active event subscriptions; `id` is the message id on the current socket. */
-  private subscriptions = new Set<{ msg: Record<string, unknown>; onEvent: (event: unknown) => void; id: number | null }>();
+  private subscriptions = new Set<Subscription>();
 
   constructor(options: HAConnectOptions, callbacks: HACallbacks) {
     this.options = options;
@@ -243,6 +245,8 @@ export class HAConnection {
           this.pendingResults.delete(msg.id);
           clearTimeout(pending.timer);
           msg.success ? pending.resolve(msg.result) : pending.reject(new Error(msg.error?.message ?? 'Service call failed'));
+        } else if (this.settleSubscription(msg.id, msg.success)) {
+          return;
         } else if (msg.id === this.statesRequestId && Array.isArray(msg.result)) {
           this.statesRequestId = null;
           this.callbacks.onInitialStates?.(msg.result);
@@ -355,11 +359,12 @@ export class HAConnection {
   }
 
   subscribe(msg: Record<string, unknown>, onEvent: (event: unknown) => void): () => void {
-    const sub = { msg, onEvent, id: null as number | null };
+    const sub: Subscription = { msg, onEvent, id: null, failures: 0 };
     this.subscriptions.add(sub);
     // Before auth_ok the auth_ok branch sends it, exactly once.
     if (this.isConnected) this.sendSubscription(sub);
     return () => {
+      clearTimeout(sub.retry);
       if (!this.subscriptions.delete(sub)) return;
       if (sub.id != null && this.isConnected) {
         this.request({ type: 'unsubscribe_events', subscription: sub.id }).catch(() => { /* socket gone: nothing to end */ });
@@ -367,7 +372,24 @@ export class HAConnection {
     };
   }
 
-  private sendSubscription(sub: { msg: Record<string, unknown>; id: number | null }): void {
+  /**
+   * Answer to a subscription. Right after a restart Home Assistant refuses the ones
+   * whose integration is not loaded yet; they are sent again with growing pauses.
+   */
+  private settleSubscription(id: number, success: boolean): boolean {
+    const sub = [...this.subscriptions].find(s => s.id === id);
+    if (!sub) return false;
+    if (success) { sub.failures = 0; return true; }
+    const wait = Math.min(300_000, 5000 * 2 ** sub.failures++);
+    sub.retry = setTimeout(() => {
+      // After a reconnect the subscription was sent again under a new id.
+      if (this.subscriptions.has(sub) && sub.id === id && this.isConnected) this.sendSubscription(sub);
+    }, wait);
+    return true;
+  }
+
+  private sendSubscription(sub: Subscription): void {
+    clearTimeout(sub.retry);
     sub.id = this.msgId++;
     this.send({ ...sub.msg, id: sub.id });
   }

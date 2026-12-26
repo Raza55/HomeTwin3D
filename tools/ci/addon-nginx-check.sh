@@ -7,7 +7,8 @@ set -eu
 apk add --no-cache nginx curl >/dev/null
 cp /src/3dash-addon/nginx.conf /etc/nginx/http.d/default.conf
 PIN=ci-check-pin-42
-echo "\"${PIN}\" 1;" > /etc/nginx/hometwin-pin.map
+# Same form as run.sh writes: a regular expression, so the PIN is case-sensitive.
+echo "\"~^${PIN}\$\" 1;" > /etc/nginx/hometwin-pin.map
 mkdir -p /config/shared/objects /config/shared-tmp /var/www/html /run/nginx
 chown -R nginx:nginx /config/shared /config/shared-tmp
 echo '<!doctype html><title>ci</title>' > /var/www/html/index.html
@@ -34,9 +35,9 @@ i=0; while [ $i -lt 40 ]; do
 done
 echo "ok: 40 reads without limit"
 
-# A large write with a wrong PIN must be refused by PIN, not by body size (else guessing is unlimited).
+# A large write with a wrong PIN (only its case differs) must be refused by PIN, not by body size (else guessing is unlimited).
 head -c 3000000 /dev/zero > /tmp/big.bin
-expect "$(status -X PUT -H 'X-HomeTwin-Pin: wrong-pin' --data-binary @/tmp/big.bin "$BASE/shared/model.glb")" 403 "large write with wrong PIN"
+expect "$(status -X PUT -H 'X-HomeTwin-Pin: CI-CHECK-PIN-42' --data-binary @/tmp/big.bin "$BASE/shared/model.glb")" 403 "large write with wrong PIN"
 [ "$(cat /config/shared/state.json)" = '{"revision":1}' ] || fail "state.json changed by a refused write"
 
 # Guessing: wrong PIN checks run into 429 within the burst.

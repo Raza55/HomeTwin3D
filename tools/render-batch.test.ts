@@ -308,3 +308,16 @@ test('a static scene settles: the change monitor goes quiet after the first fram
     assert.deepEqual(changes, [], 'no changes after settling');
   } finally { scene.dispose(); engine.dispose(); }
 });
+
+test('a rebuilt batch set never repeats the version of the set it replaces', () => {
+  const engine = new NullEngine(); const scene = new Scene(engine);
+  try {
+    const material = new StandardMaterial('wall', scene);
+    const walls = [0, 1, 2].map(i => { const m = MeshBuilder.CreateBox(`wall${i}`, {}, scene); m.position.x = i * 2; m.material = material; return m; });
+    const first = batchStaticRendering(scene, walls, []), version = first.version;
+    first.dispose();
+    const second = batchStaticRendering(scene, walls, []);
+    assert.notEqual(second.version, version, 'the lamp selection compares versions to notice new proxies');
+    second.dispose();
+  } finally { scene.dispose(); engine.dispose(); }
+});

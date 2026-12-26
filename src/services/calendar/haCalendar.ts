@@ -72,7 +72,8 @@ function fromRaw(calendar: string, raw: RawEvent): CalEvent {
   };
 }
 
-function toHaEvent(draft: EventDraft): Record<string, unknown> {
+/** `previous`: the event an update changes. HA keeps omitted fields, so clearing one needs an empty text. */
+function toHaEvent(draft: EventDraft, previous?: CalEvent): Record<string, unknown> {
   const event: Record<string, unknown> = {
     summary: draft.summary.trim(),
     dtstart: draft.allDay ? ymd(draft.start) : isoLocal(draft.start),
@@ -80,6 +81,7 @@ function toHaEvent(draft: EventDraft): Record<string, unknown> {
   };
   if (draft.description !== undefined) event.description = draft.description.trim();
   if (draft.location?.trim()) event.location = draft.location.trim();
+  else if (previous?.location && draft.location !== undefined) event.location = '';
   if (draft.rrule) event.rrule = draft.rrule;
   return event;
 }
@@ -172,7 +174,14 @@ function liveBackend(conn: HALike & { subscribe: NonNullable<HALike['subscribe']
         await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid });
         return;
       }
-      await conn.request({ type: 'calendar/event/update', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope), event: toHaEvent(draft) });
+      if (event.rrule && !draft.rrule && scope === 'all' && features & CREATE && features & DELETE) {
+        // An update cannot end a repetition (HA has no value for "none"): the single
+        // appointment replaces the series. Create first, as above.
+        await conn.request({ type: 'calendar/event/create', entity_id: event.calendar, event: toHaEvent(draft) });
+        await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid });
+        return;
+      }
+      await conn.request({ type: 'calendar/event/update', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope), event: toHaEvent(draft, event) });
     },
     async remove(event, scope) {
       await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope) });

@@ -1723,7 +1723,10 @@ export default function Dashboard() {
         // Scene-bound entities render promptly instead of at the static floor rate;
         // other sensors only affect DOM overlays.
         if (sceneEntityIdsRef.current.has(entityId) || displayIdsByEntityRef.current.has(entityId) || isHueSyncControl(entityId)) {
-          sceneCtxRef.current?.requestRender();
+          // Sensors arrive all the time (power, temperature) and change a number at most;
+          // lamps, covers and fans keep the longer hold for what follows the change.
+          if (entityId.startsWith('sensor.')) sceneCtxRef.current?.requestFrame();
+          else sceneCtxRef.current?.requestRender();
         }
         stopPendingFeedback(entityId);
         const wasBattery = lastStatesRef.current[entityId] && isBatteryState(lastStatesRef.current[entityId]);

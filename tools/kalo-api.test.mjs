@@ -107,3 +107,31 @@ test('maps upstream failure to a sanitized 502', async t => {
   assert.equal(res.status, 502);
   assert.deepEqual(await res.json(), { error: 'unavailable' });
 });
+
+test('keeps serving the last values during an outage and does not log in again at once', async t => {
+  let time = 0, down = false, tries = 0;
+  const { request } = await fixture(t, { handler: {
+    now: () => time,
+    fetchImpl: async url => { tries++; if (down) throw Error('down'); return json(url.endsWith('/consumption-details') ? DETAILS : REPORT); },
+  } });
+  const first = await (await request('consumption')).json();
+  down = true; time = 7 * 3600_000; tries = 0;
+  const stale = await request('consumption');
+  assert.equal(stale.status, 200);
+  assert.deepEqual(await stale.json(), first);
+  const used = tries;
+  await request('consumption');
+  assert.equal(tries, used, 'no new attempt right after a failure');
+  time += 16 * 60_000; down = false;
+  await request('consumption');
+  assert.ok(tries > used);
+});
+
+test('a failure without earlier values is remembered, too', async t => {
+  let logins = 0;
+  const { request } = await fixture(t, { handler: { login: async () => { logins++; throw Error('invalid_credentials'); } } });
+  assert.equal((await request('consumption')).status, 502);
+  const used = logins;
+  assert.equal((await request('consumption')).status, 502);
+  assert.equal(logins, used);
+});

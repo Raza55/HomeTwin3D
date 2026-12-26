@@ -320,6 +320,17 @@ export function markSharedChange(part: 'config' | 'model' | { object: string } |
 }
 
 /**
+ * Part of the reset: forget everything about the shared installation, the PIN
+ * included. A publish still waiting or running would otherwise send the emptied
+ * configuration to every other board.
+ */
+export function forgetSharedInstallation(): void {
+  if (publishTimer) clearTimeout(publishTimer);
+  publishTimer = null;
+  for (const key of [KEYS.pin, KEYS.revision, KEYS.model, KEYS.objects, KEYS.pending, KEYS.joined, KEYS.change]) localStorage.removeItem(key);
+}
+
+/**
  * Publish this browser's version. Files first, state.json last, so readers
  * never see a state that points at missing files. `force` publishes the whole
  * local version even if someone else published in the meantime.
@@ -333,6 +344,7 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
   if (!getSharedPin()) return { kind: 'readonly' };
   const current = await fetchSharedState();
   if (current === 'unavailable') return { kind: 'unavailable' };
+  if (!getSharedPin()) return { kind: 'readonly' }; // reset while the request was running
   const base = current?.revision ?? 0;
   if (current && base !== getSharedRevision() && !force) return { kind: 'conflict', revision: base };
   const pending: Pending = force || !current
@@ -365,6 +377,7 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
       }
       objects.push({ id: object.id, format: object.format, revision: revisionOf });
     }
+    if (!getSharedPin()) return { kind: 'readonly' }; // reset during the uploads: objects may be missing
     const { onboarding: _onboarding, ...shared } = config;
     const installation = publishableInstallation() ?? current?.installation;
     const state: SharedState = { format: 1, revision, updatedAt: new Date().toISOString(), config: shared, model, objects, ...(installation ? { installation } : {}) };
@@ -398,10 +411,13 @@ export function watchSharedUpdates(intervalMs = 60_000, quietMs = 20_000): () =>
   let waiting = false;
   let stopped = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  // A version that cannot be taken (storage full) must not download the model every minute.
+  let failed = { revision: 0, count: 0, until: 0 };
   const check = async () => {
     if (stopped || waiting || document.hidden || !isSharedEnabled()) return;
     const state = await fetchSharedState();
     if (!state || state === 'unavailable' || state.revision === getSharedRevision()) return;
+    if (failed.revision === state.revision && Date.now() < failed.until) return;
     if (hasPendingSharedChanges() && getSharedPin()) { notify({ kind: 'conflict', revision: state.revision }); return; }
     if (stopped || waiting) return;
     waiting = true;
@@ -411,6 +427,10 @@ export function watchSharedUpdates(intervalMs = 60_000, quietMs = 20_000): () =>
       // The board keeps showing while the new model downloads; phone pages skip it.
       const status = await syncFromShared(4000, { model: !isPhoneRoute() });
       if (!stopped && status.kind === 'updated') window.location.reload();
+      if (status.kind === 'error') {
+        const count = failed.revision === state.revision ? failed.count + 1 : 1;
+        failed = { revision: state.revision, count, until: Date.now() + Math.min(60 * 60_000, intervalMs * 2 ** count) };
+      }
       waiting = false;
     };
     void tryReload();

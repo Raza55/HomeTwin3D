@@ -27,7 +27,9 @@
   right: 16px;
   /* Below the view toolbar, whose height grows on touch screens (HUD measures it). */
   top: calc(var(--hud-tools-bottom, 142px) + 8px);
-  bottom: 16px;
+  /* As tall as its content, so a short list leaves the model visible and touchable. */
+  max-height: calc(100% - var(--hud-tools-bottom, 142px) - 24px);
+  box-sizing: border-box;
   z-index: 30;
   width: min(340px, calc(100vw - 32px));
   display: flex;

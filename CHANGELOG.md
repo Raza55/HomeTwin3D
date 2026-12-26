@@ -1,5 +1,28 @@
 # Änderungsverlauf
 
+## 0.5.107 · Natürlichere Lichter und viele Korrekturen (26.12.2026)
+
+**Bild**
+
+- Starke Lampen brennen nicht mehr gelb oder weiß aus. Eine neutrale Tonwertkurve rollt nur die oberen Helligkeiten weich ab, alles darunter bleibt unverändert. Sie ist Teil der Materialien und braucht keinen zusätzlichen Durchgang.
+- Nach dem Wechsel der Ansicht konnten zusammengefasste Flächen ohne Lampenlicht bleiben. Der Lichtschein der Lampen sitzt auch bei skalierten Modellen richtig und stört weder Nebel, Spiegel noch die Flugrouten der Vögel.
+- Symbole erscheinen nach einem verlorenen Grafikkontext wieder und folgen bewegten Türen schneller. Anzeigen kehren nach einer Animation in ihre Ausgangslage zurück.
+- Reine Messwerte lösen weniger Bilder aus.
+
+**Bedienung**
+
+- Auf Tablets im Querformat stehen Uhr und Leiste oben neben dem Logo. Das Energiefeld ist nur so hoch wie sein Inhalt.
+- Eine Temperatur wird auch gesendet, wenn der Dialog sofort geschlossen wird.
+- Der Kalender aktualisiert sich nach einem Neustart von Home Assistant wieder. Ort und Beschreibung lassen sich löschen. Endet die Wiederholung einer ganzen Serie, ersetzt ein Einzeltermin die Serie.
+
+**Gemeinsame Version und Add-on**
+
+- Zurücksetzen verwirft auch PIN und ausstehende Änderungen und kann keine leere Einrichtung mehr veröffentlichen. Eine Version, die sich nicht übernehmen lässt, wird in wachsenden Abständen erneut versucht.
+- Die Schreib PIN unterscheidet Groß- und Kleinschreibung.
+- Ungültige Adressen beenden die Dienste nicht mehr, Umlaute bleiben erhalten und die Anmeldung an Home Assistant hat ein Zeitlimit. Der abonnierte Kalender und KALO liefern bei Ausfällen die letzten Daten.
+- Kalender Token stehen nicht mehr im Fehlerprotokoll des Webservers.
+- Abhängigkeiten mit bekannten Schwachstellen aktualisiert.
+
 ## 0.5.106 · Starkes Licht leuchtet kräftiger (26.12.2026)
 
 - Ab etwa 40 % Helligkeit steigt der Lichtstrom der Lampen steiler als linear: Deckenlampen und Strahler geben bei voller Helligkeit 70 % mehr Licht ab, freie Birnen 35 % mehr. Gedimmtes Licht und Lichtleisten behalten ihren bisherigen Lichtstrom.

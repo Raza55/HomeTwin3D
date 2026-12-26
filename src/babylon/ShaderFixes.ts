@@ -4,6 +4,8 @@ import type { Effect } from '@babylonjs/core/Materials/effect.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import '@babylonjs/core/Shaders/ShadersInclude/pbrClusteredLightingFunctions.js';
 import '@babylonjs/core/ShadersWGSL/ShadersInclude/pbrClusteredLightingFunctions.js';
+import '@babylonjs/core/Shaders/ShadersInclude/imageProcessingFunctions.js';
+import '@babylonjs/core/ShadersWGSL/ShadersInclude/imageProcessingFunctions.js';
 
 /**
  * Babylon 9.28: the clustered-lighting PBR function names its normal `N`, but
@@ -14,6 +16,16 @@ import '@babylonjs/core/ShadersWGSL/ShadersInclude/pbrClusteredLightingFunctions
  */
 const FAULTY = 'computeSheenLighting(preInfo,normalW,';
 const FIXED = 'computeSheenLighting(preInfo,N,';
+/**
+ * Neutral tone mapping, two changes:
+ * - It divides by the brightest channel. A mirror-like highlight can be infinitely
+ *   bright, which gives infinity times zero: single blue or black pixels. Values above
+ *   64 already map to white, so limiting the input changes nothing visible.
+ * - It subtracts up to 0.04 to compensate for reflections of studio renderings. Here that
+ *   only darkens shadows; without it everything below the roll-off stays as it was.
+ */
+const TONE_CALL = /PBRNeutralToneMapping\(((?:result\.)?rgb)\)/;
+const TONE_OFFSET = /(color|result)-=offset;/;
 let installed = false;
 
 export function installShaderFixes(): void {
@@ -23,6 +35,10 @@ export function installShaderFixes(): void {
   for (const store of [ShaderStore.IncludesShadersStore, ShaderStore.IncludesShadersStoreWGSL]) {
     const source = store?.pbrClusteredLightingFunctions;
     if (typeof source === 'string' && source.includes(FAULTY)) store.pbrClusteredLightingFunctions = source.split(FAULTY).join(FIXED);
+  }
+  for (const [store, vec] of [[ShaderStore.IncludesShadersStore, 'vec3'], [ShaderStore.IncludesShadersStoreWGSL, 'vec3f']] as const) {
+    const source = store?.imageProcessingFunctions;
+    if (typeof source === 'string') store.imageProcessingFunctions = source.replace(TONE_OFFSET, '').replace(TONE_CALL, `PBRNeutralToneMapping(clamp($1,${vec}(0.0),${vec}(64.0)))`);
   }
   keepShadowSamplersBound();
 }

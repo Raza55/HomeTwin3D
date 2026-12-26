@@ -24,6 +24,8 @@ export class MarkerOcclusion {
   private meshStates = new Map<AbstractMesh, MeshState>();
   private meshTransforms = new Map<AbstractMesh, Matrix>();
   private nextMeshScan = -Infinity;
+  /** NaN: the first update is not an idle one. */
+  private lastUpdate = NaN;
   private overview = false;
   private bvh = new OcclusionBVHCache();
   private segmentEnd = Vector3.Zero();
@@ -66,6 +68,7 @@ export class MarkerOcclusion {
   }
 
   /** Soft 1 ms budget: at most two complete rays, with fair scheduling across icons.
+   * At the idle floor rate there is time for more, so icons follow a moved door at once.
    * Invalidate on camera/object changes; a stationary scene needs no new rays. */
   update(now = performance.now()): void {
     const camera = this.scene.activeCamera;
@@ -113,6 +116,9 @@ export class MarkerOcclusion {
     if (changed) this.revision++;
     for (const [key, entry] of this.entries) if (now - entry.seen > 1000) this.entries.delete(key);
     const entries = [...this.entries.values()];
+    const idle = now - this.lastUpdate > 300;
+    this.lastUpdate = now;
+    const maxChecks = idle ? 16 : 2, budgetMs = idle ? 4 : 1;
     const start = performance.now();
     let checks = 0;
     for (let visited = 0; visited < entries.length; visited++) {
@@ -121,7 +127,7 @@ export class MarkerOcclusion {
       entry.visible = !this.blocked(entry.point);
       entry.checked = now;
       entry.revision = this.revision;
-      if (++checks >= 2 || performance.now() - start >= 1) break;
+      if (++checks >= maxChecks || performance.now() - start >= budgetMs) break;
     }
   }
 

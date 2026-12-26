@@ -105,7 +105,7 @@ export function setupMirrorProbes(scene: Scene, groups: Map<PBRMaterial, Abstrac
       probe.cubeTexture.boundingBoxPosition = box.center;
       probe.cubeTexture.boundingBoxSize = box.size;
       // Same drawn set as the camera (batches stand in for sources), limited to the surroundings.
-      probe.cubeTexture.renderListPredicate = m => !mirror.meshes.includes(m) && m.isEnabled() && m.isVisible
+      probe.cubeTexture.renderListPredicate = m => !mirror.meshes.includes(m) && !m.metadata?.lampHalo && m.isEnabled() && m.isVisible
         && m.getTotalVertices() > 0 && !isReplacedByRenderBatch(scene, m) && m.getBoundingInfo().boundingSphere.radiusWorld >= minRadius
         && Vector3.Distance(m.getBoundingInfo().boundingSphere.centerWorld, mirror.position) < CAPTURE_RADIUS + m.getBoundingInfo().boundingSphere.radiusWorld;
       // One face per frame: the others draw nothing and keep their content (no clear).

@@ -13,7 +13,8 @@ mkdir -p /config/shared/objects /config/shared-tmp
 chown -R nginx:nginx /config/shared /config/shared-tmp
 PIN="$(bashio::config 'write_pin')"
 if [[ "${PIN}" =~ ^[A-Za-z0-9._-]{4,64}$ ]]; then
-    echo "\"${PIN}\" 1;" > /etc/nginx/hometwin-pin.map
+    # As a regular expression: nginx compares plain map values without regard to case.
+    echo "\"~^${PIN//./\\.}\$\" 1;" > /etc/nginx/hometwin-pin.map
     bashio::log.info "Shared installation: writing enabled with PIN"
     if (( ${#PIN} < 6 )); then
         bashio::log.warning "write_pin is short: 6 or more characters are recommended (attempts are rate limited)"

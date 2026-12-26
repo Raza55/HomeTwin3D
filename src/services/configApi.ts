@@ -13,7 +13,7 @@ import {
 import { getSettings, setAllSettings, type AppSettings, type SettingsSection } from './settingsStore';
 import { isSimulationActive } from '../contexts/SimulationModeContext';
 import { systemLocationWithNorthOffset } from '../constants/location';
-import { markSharedChange } from './sharedStore';
+import { forgetSharedInstallation, markSharedChange } from './sharedStore';
 
 const CONFIG_KEY = 'config';
 // JSZip (with pako) is only needed for backups: load it on demand, not with every start.
@@ -153,6 +153,7 @@ export async function deleteModelObjectAsset(id: string): Promise<void> {
 
 /** Remove config from localStorage and model from IndexedDB. */
 export async function resetConfig(): Promise<void> {
+  forgetSharedInstallation();
   const config = getConfig();
   localStorage.removeItem(CONFIG_KEY);
   await dbDeleteModel();

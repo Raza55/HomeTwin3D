@@ -48,6 +48,7 @@ export function createImmichHandler({ url = '', key = '', albumId = '', fetchImp
     const headers = { 'cache-control': 'no-store, private', 'x-content-type-options': 'nosniff' };
     const reply = (status, body) => { res.writeHead(status, { ...headers, 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.method !== 'GET') return reply(405, { error: 'method' });
+    if (!URL.canParse(req.url, 'http://localhost')) return reply(400, { error: 'address' });
     const request = new URL(req.url, 'http://localhost');
     if (!['/api/immich/status', '/api/immich/image'].includes(request.pathname)) return reply(404, { error: 'not_found' });
     if (active >= 4) return reply(429, { error: 'busy' });

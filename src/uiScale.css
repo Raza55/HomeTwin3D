@@ -37,6 +37,12 @@ html[data-ui-compact="true"] .hud-top-controls {
   max-width: calc(100% - 36px);
 }
 html.kiosk[data-ui-compact="true"] .hud-top-controls { --controls-top: calc(var(--kiosk-row) + 16px + 40px * var(--ui-scale)); }
+/* Tablets in landscape: logo and clock fit side by side, so the clock must not
+   move down over the model. */
+@media (min-width: 901px) {
+  html[data-ui-compact="true"] .hud-top-controls { --controls-top: 20px; max-width: calc(100% - 64px - 180px * var(--ui-scale)); }
+  html.kiosk[data-ui-compact="true"] .hud-top-controls { --controls-top: var(--kiosk-row); }
+}
 html[data-ui-compact] .hud-top-controls-minimal { --controls-top: 20px; }
 html.kiosk[data-ui-compact] .hud-top-controls-minimal { --controls-top: var(--kiosk-row); }
 html[data-ui-compact] .hud-top-row { flex-shrink: 0; flex-wrap: wrap; }

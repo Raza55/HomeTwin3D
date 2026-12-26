@@ -31,6 +31,8 @@ export interface DisplayMeshEntry {
     t: number;
     baseScale: Vector3;
     baseAlpha: number;
+    baseRotation: number;
+    baseEmissive: BABYLON_Color3;
   };
 }
 
@@ -762,6 +764,10 @@ export function clearDisplayAnimation(entry: DisplayMeshEntry): void {
   // Reset to base values
   entry.plane.scaling.copyFrom(entry._anim.baseScale);
   entry.material.alpha = entry._anim.baseAlpha;
+  // Only what this animation moved, so a position edited meanwhile is kept.
+  if (entry._anim.type === 'spin') entry.plane.rotation.z = entry._anim.baseRotation;
+  if (entry._anim.type === 'bounce') entry.plane.position.y = entry.config.position.y + entry.config.normal.y * 0.005;
+  if (entry._anim.type === 'glow') entry.material.emissiveColor = entry._anim.baseEmissive;
   entry._anim = undefined;
 }
 
@@ -778,6 +784,7 @@ export function setDisplayAnimation(
   const baseScale = entry.plane.scaling.clone();
   const baseAlpha = entry.material.alpha;
   const baseRotation = entry.plane.rotation.z;
+  const baseEmissive = entry.material.emissiveColor;
   const start = performance.now();
   // Reused for the glow animation (no allocation per frame).
   const glowColor = animation === 'glow' ? new BABYLON_Color3() : null;
@@ -815,7 +822,7 @@ export function setDisplayAnimation(
     }
   });
 
-  entry._anim = { type: animation, observer, t: 0, baseScale, baseAlpha };
+  entry._anim = { type: animation, observer, t: 0, baseScale, baseAlpha, baseRotation, baseEmissive };
 }
 
 /**

@@ -23,7 +23,7 @@ const META_LINES = /^(?:Für: .+|Note: \d{1,2} Punkte?|Ref: \S+|Art: Stundenplan
 
 /* ── Home Assistant WebSocket ── */
 
-export function connectHA({ url, token, WebSocketImpl = globalThis.WebSocket, timeoutMs = 15000 }) {
+export function connectHA({ url, token, WebSocketImpl = globalThis.WebSocket, timeoutMs = 15000, handshakeMs = 10000 }) {
   let ws = null;
   let ready = null;
   let nextId = 1;
@@ -38,13 +38,19 @@ export function connectHA({ url, token, WebSocketImpl = globalThis.WebSocket, ti
 
   const connect = () => {
     if (ready) return ready;
-    ready = new Promise((resolve, reject) => {
-      ws = new WebSocketImpl(url);
+    const attempt = new Promise((resolve, reject) => {
+      const socket = ws = new WebSocketImpl(url);
+      // While Home Assistant starts it can accept the socket without ever answering.
+      const handshake = setTimeout(() => {
+        reject(new Error('Home Assistant did not answer'));
+        if (ws === socket) ws = null;
+        try { socket.close(); } catch { /* already closed */ }
+      }, handshakeMs);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
         if (msg.type === 'auth_required') ws.send(JSON.stringify({ type: 'auth', access_token: token }));
-        else if (msg.type === 'auth_ok') resolve();
-        else if (msg.type === 'auth_invalid') reject(new Error('Home Assistant rejected the token'));
+        else if (msg.type === 'auth_ok') { clearTimeout(handshake); resolve(); }
+        else if (msg.type === 'auth_invalid') { clearTimeout(handshake); reject(new Error('Home Assistant rejected the token')); }
         else if (msg.type === 'event') listeners.get(msg.id)?.(msg.event);
         else if (msg.type === 'result') {
           const p = pending.get(msg.id);
@@ -54,11 +60,19 @@ export function connectHA({ url, token, WebSocketImpl = globalThis.WebSocket, ti
           msg.success ? p.resolve(msg.result) : p.reject(new Error(msg.error?.message ?? 'Request failed'));
         }
       };
-      ws.onerror = () => reject(new Error('Home Assistant not reachable'));
-      ws.onclose = () => { ready = null; ws = null; fail(new Error('Connection to Home Assistant closed')); };
+      ws.onerror = () => { clearTimeout(handshake); reject(new Error('Home Assistant not reachable')); };
+      ws.onclose = () => {
+        clearTimeout(handshake);
+        reject(new Error('Connection to Home Assistant closed'));
+        // A late close of an abandoned socket must not end its successor.
+        if (ws !== socket) return;
+        ready = null; ws = null;
+        fail(new Error('Connection to Home Assistant closed'));
+      };
     });
-    ready.catch(() => { ready = null; });
-    return ready;
+    ready = attempt;
+    attempt.catch(() => { if (ready === attempt) ready = null; });
+    return attempt;
   };
 
   const send = async (msg, onEvent) => {
@@ -320,6 +334,9 @@ export function createApi({ ha, apiToken, feedToken = '', defaultCalendar }) {
         if (location) event.location = location;
         if (item.rrule) event.rrule = item.rrule;
         if (match) {
+          // Home Assistant keeps every field an update leaves out: clearing needs an empty text.
+          if (!description && match.description) event.description = '';
+          if (!location && match.location) event.location = '';
           if (sameEvent(match, { ...event, description, location, rrule: item.rrule ?? match.rrule })) {
             results.push({ ...base, uid: match.uid, status: 'unchanged' });
             continue;
@@ -349,6 +366,21 @@ export function createApi({ ha, apiToken, feedToken = '', defaultCalendar }) {
     return matches(header.startsWith('Bearer ') ? header.slice(7) : req.headers['x-hometwin-token'] ?? req.query.token, apiToken);
   };
 
+  /** Last events per calendar and day: one failing integration must not end the whole feed. */
+  const feedEvents = new Map();
+  const feedList = async (calendar, from, to) => {
+    try {
+      const events = await listEvents(calendar, from, to);
+      feedEvents.set(calendar, events);
+      return events;
+    } catch (err) {
+      // Without earlier events the feed fails as a whole: subscribers then keep their
+      // copy instead of losing the appointments of this calendar.
+      if (feedEvents.has(calendar)) return feedEvents.get(calendar);
+      throw err;
+    }
+  };
+
   /** Read-only subscription feed: the token travels in the URL, since calendar apps cannot send headers. */
   const feed = async (req) => {
     if (!feedToken && !apiToken) return { status: 503, body: { error: 'Calendar feed disabled: set calendar_feed_token in the add-on options' } };
@@ -361,7 +393,7 @@ export function createApi({ ha, apiToken, feedToken = '', defaultCalendar }) {
     const events = [];
     for (const calendar of wanted) {
       if (!all.some(c => c.entityId === calendar)) return { status: 404, body: { error: `Unknown calendar ${calendar}` } };
-      for (const e of await listEvents(calendar, from, to)) {
+      for (const e of await feedList(calendar, from, to)) {
         const meta = splitDescription(e.description);
         if (person && !meta.persons.some(p => p.toLowerCase() === person)) continue;
         // Timetable lessons only on request: in a phone calendar they would bury the appointments
@@ -425,20 +457,28 @@ export function createApi({ ha, apiToken, feedToken = '', defaultCalendar }) {
 
 export function startServer({ handle, port = 8100, host = '127.0.0.1' }) {
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    let raw = '';
-    for await (const chunk of req) {
-      raw += chunk;
-      if (raw.length > 1_000_000) { res.writeHead(413).end(); return; }
+    const refuse = (status, error) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error }));
+    // An error here would be an unhandled rejection and end the whole service.
+    try {
+      if (!URL.canParse(req.url, 'http://localhost')) return refuse(400, 'Invalid address');
+      const url = new URL(req.url, 'http://localhost');
+      // Joined before decoding: a character can be split between two chunks.
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 1_000_000) { res.writeHead(413).end(); return; }
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let body;
+      try { body = raw ? JSON.parse(raw) : undefined; } catch { return refuse(400, 'Body is not valid JSON'); }
+      const result = await handle({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: req.headers, body });
+      res.writeHead(result.status, { 'content-type': result.contentType ?? 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(result.raw ?? JSON.stringify(result.body, null, 2));
+    } catch {
+      if (!res.headersSent) refuse(500, 'Request failed'); else res.end();
     }
-    let body;
-    try { body = raw ? JSON.parse(raw) : undefined; } catch {
-      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Body is not valid JSON' }));
-      return;
-    }
-    const result = await handle({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: req.headers, body });
-    res.writeHead(result.status, { 'content-type': result.contentType ?? 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(result.raw ?? JSON.stringify(result.body, null, 2));
   });
   server.listen(port, host);
   return server;

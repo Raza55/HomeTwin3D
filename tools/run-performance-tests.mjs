@@ -19,3 +19,5 @@ await build({ entryPoints: [fileURLToPath(new URL('./render-batch.test.ts', impo
 await import('../.qa/render-batch.test.mjs');
 await build({ entryPoints: [fileURLToPath(new URL('./vacuum-rig.test.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: fileURLToPath(new URL('../.qa/vacuum-rig.test.mjs', import.meta.url)) });
 await import('../.qa/vacuum-rig.test.mjs');
+await build({ entryPoints: [fileURLToPath(new URL('./tone-mapping.test.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: fileURLToPath(new URL('../.qa/tone-mapping.test.mjs', import.meta.url)) });
+await import('../.qa/tone-mapping.test.mjs');

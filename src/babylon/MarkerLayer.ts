@@ -1,4 +1,5 @@
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer.js';
+import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine.js';
 import { Constants } from '@babylonjs/core/Engines/constants.js';
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
 import { Effect } from '@babylonjs/core/Materials/effect.js';
@@ -360,6 +361,7 @@ class MarkerOverlay {
   private buffers = new MarkerVertexBuffers();
   private scratch = document.createElement('canvas');
   private beforeRender: Observer<Scene>;
+  private contextRestored: Observer<AbstractEngine>;
   private input: MarkerInput;
 
   constructor(private scene: Scene, private layer: MarkerLayer) {
@@ -384,6 +386,10 @@ class MarkerOverlay {
     this.grow(64);
     this.beforeRender = overlayScene.onBeforeRenderObservable.add(() => this.update());
     this.input = new MarkerInput(scene, layer);
+    // Babylon restores the atlas empty after a lost graphics context: draw every marker again.
+    this.contextRestored = scene.getEngine().onContextRestoredObservable.add(() => {
+      for (const marker of this.layer.markers()) marker.dirty = true;
+    });
   }
 
   private createTexture(size: number): RawTexture {
@@ -543,6 +549,7 @@ class MarkerOverlay {
 
   dispose(): void {
     this.utility.utilityLayerScene.onBeforeRenderObservable.remove(this.beforeRender);
+    this.scene.getEngine().onContextRestoredObservable.remove(this.contextRestored);
     this.input.dispose();
     this.mesh.dispose();
     this.material.dispose();

@@ -39,12 +39,22 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
     setStatus('loading');
     const load = () => backend.calendars().then(list => {
       if (cancelled) return;
-      setCalendars(list);
+      // Same list, same object: a reload must not renew every subscription.
+      setCalendars(current => JSON.stringify(current) === JSON.stringify(list) ? current : list);
       setStatus('ready');
     }).catch(() => { if (!cancelled) timer = setTimeout(load, 3000); });
     load();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [backend]);
+    // After a restart of HA the calendars appear one by one: read the list again on
+    // reconnect and once more when the integrations have had time to load.
+    let connected = conn?.isConnected ?? false;
+    let settle: ReturnType<typeof setTimeout>;
+    const watch = setInterval(() => {
+      const now = conn?.isConnected ?? false;
+      if (now && !connected) { clearTimeout(timer); load(); clearTimeout(settle); settle = setTimeout(load, 45_000); }
+      connected = now;
+    }, 2000);
+    return () => { cancelled = true; clearTimeout(timer); clearTimeout(settle); clearInterval(watch); };
+  }, [backend, conn]);
 
   // Some integrations (Google) do not push their own changes to existing subscriptions,
   // so the board subscribes again after it saved something: now and once the integration

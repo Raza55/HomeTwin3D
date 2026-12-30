@@ -484,3 +484,160 @@ test('clustered emitters fade out at their range; individual lamps keep the phys
   assert.equal(late.useGLTFLightFalloff, false, 'no longer applied once the container is gone');
   scene.dispose(); engine.dispose();
 });
+
+import { ParticleSystem, type AbstractEngine, type Particle } from '@babylonjs/core';
+import { createScene, type SceneContext } from '../src/babylon/SceneManager';
+import { SceneChangeMonitor } from '../src/babylon/SceneChangeMonitor';
+import { createWeatherEffects } from '../src/babylon/WeatherEffects';
+import { simulateDisplay } from './simulated-display';
+
+/** The real render loop on a simulated display, with counters for loop passes and drawn frames. */
+function simulateBoard(run: (board: { display: ReturnType<typeof simulateDisplay>; ctx: SceneContext; engine: AbstractEngine;
+  /** Frames and passes per second, and the longest gap between two frames, over the next `ms`. */
+  measure(ms: number, during?: () => void): { fps: number; passes: number; gap: number } }) => void, options?: Parameters<typeof simulateDisplay>[0], webgpu = false) {
+  const display = simulateDisplay(options);
+  const engine = new NullEngine();
+  if (webgpu) Object.defineProperty(engine, 'isWebGPU', { value: true });
+  try {
+    const ctx = createScene({} as HTMLCanvasElement, undefined, engine);
+    let drawn = 0, passes = 0, gap = 0, last = performance.now();
+    engine.onBeginFrameObservable.add(() => { passes++; });
+    ctx.scene.onAfterRenderObservable.add(() => { drawn++; gap = Math.max(gap, performance.now() - last); last = performance.now(); });
+    run({ display, ctx, engine, measure(ms, during) {
+      drawn = passes = gap = 0; last = performance.now();
+      for (let left = ms; left > 0; left -= 100) { during?.(); display.advance(Math.min(left, 100)); }
+      return { fps: drawn / ms * 1000, passes: passes / ms * 1000, gap: Math.max(gap, performance.now() - last) };
+    } });
+    ctx.dispose();
+  } finally { display.restore(); }
+}
+
+test('a covered board draws nothing and is up to date with the first frame afterwards', () => {
+  simulateBoard(({ display, ctx, engine, measure }) => {
+    const box = MeshBuilder.CreateBox('box', {}, ctx.scene);
+    let resizes = 0;
+    const resize = engine.resize.bind(engine);
+    engine.resize = force => { resizes++; resize(force); };
+    const touch = () => display.send('pointermove');
+    assert.ok(measure(1000, touch).fps > 55, 'input draws every refresh');
+    assert.equal(ctx.isStatic(-1, true), true);
+    ctx.setCovered(true);
+    assert.deepEqual(measure(5000, () => { touch(); ctx.requestRender(); ctx.requestFrame(); }), { fps: 0, passes: 0, gap: 5000 }, 'the loop stops although the page above is in use');
+    display.advance(20_000);
+    assert.equal(ctx.isStatic(10_000, true), false, 'no background work behind the page');
+    box.position.x = 2; resizes = 0;
+    ctx.setCovered(false);
+    assert.equal(resizes, 1, 'picks up a rotation that happened meanwhile');
+    assert.ok(measure(100).gap < 40);
+    assert.equal(box.getWorldMatrix().m[12], 2);
+    // A resting board has a timer for its next frame.
+    display.advance(20_000);
+    assert.ok(measure(5000).fps <= 2.2);
+    ctx.setCovered(true);
+    assert.equal(measure(5000).fps, 0);
+    ctx.setCovered(false); ctx.setCovered(false);
+    assert.ok(measure(1000).fps > 55);
+  });
+  simulateBoard(({ display, ctx, measure }) => {
+    ctx.setCovered(true);
+    const hidden = measure(1000, () => display.send('pointermove'));
+    assert.equal(hidden.fps, 0);
+    assert.ok(hidden.passes > 55, 'WebGPU keeps its loop and only skips the drawing');
+    ctx.setCovered(false);
+    assert.ok(measure(1000).fps > 55);
+  }, undefined, true);
+});
+
+test('rain falls at the same speed while the unattended tablet draws it at a low rate', () => {
+  /**
+   * Next to the frame rate: seconds that pass for a drop in one real second. Babylon moves and
+   * accelerates it by the same step. Its speed in m/s would depend on random life times.
+   */
+  const rain = ({ display, ctx, measure }: Parameters<Parameters<typeof simulateBoard>[0]>[0], weatherCode = 63) => {
+    const weather = createWeatherEffects(ctx.scene);
+    weather.updateWeather({ weather_code: weatherCode, cloud_cover: 100, rain: 1.2, snowfall: 0, wind_speed_10m: 40 });
+    const drops = ctx.scene.particleSystems.find(system => system.name === 'rain') as ParticleSystem;
+    // NullEngine compiles no shaders: treat the systems as ready and draw nothing. A few drops are enough here.
+    for (const system of ctx.scene.particleSystems) Object.assign(system, { isReady: () => true, render: () => 0, emitRate: system.emitRate / 20 });
+    let aged = 0, time = 0, last = performance.now();
+    let before = new Map<Particle, { id: number; age: number }>();
+    ctx.scene.onAfterRenderObservable.add(() => {
+      const elapsed = performance.now() - last; last = performance.now();
+      const seen: typeof before = new Map();
+      for (const drop of drops.particles) {
+        const earlier = before.get(drop);
+        if (earlier?.id === drop.id && drop.age < drop.lifeTime) { aged += drop.age - earlier.age; time += elapsed / 1000; }
+        seen.set(drop, { id: drop.id, age: drop.age });
+      }
+      before = seen;
+    });
+    return { touch: () => display.send('pointerdown'), measure: (ms: number, during?: () => void) => { aged = time = 0; const result = measure(ms, during); return { ...result, pace: aged / time }; } };
+  };
+  for (const refreshRate of [60, 120]) simulateBoard(board => {
+    const { display, ctx } = board, { touch, measure } = rain(board);
+    display.advance(1000);
+    const active = measure(3000, touch);
+    assert.ok(active.fps > refreshRate * .95);
+    const idle = measure(5000);
+    // Includes the change from every refresh to the idle rate, which must not stop the drops in the air.
+    assert.ok(idle.gap < 40, `no pause after the last touch (${idle.gap} ms)`);
+    display.advance(60_000);
+    const unattended = measure(5000);
+    assert.ok(unattended.fps > 11 && unattended.fps < 13, `${unattended.fps} fps`);
+    assert.ok(unattended.passes < 13, 'the loop sleeps between the frames');
+    for (const state of [idle, unattended]) assert.ok(Math.abs(state.pace / active.pace - 1) < .02, `${state.pace} instead of ${active.pace} seconds per second`);
+    // Anything else that changes gets the usual idle rate, right away for updates from outside.
+    const robot = MeshBuilder.CreateBox('robot', {}, ctx.scene);
+    ctx.scene.activeCamera!.getViewMatrix();
+    measure(200);
+    const cleaning = ctx.scene.onBeforeRenderObservable.add(() => { robot.position.x = Math.sin(performance.now()); });
+    display.advance(200);
+    assert.ok(measure(2000).fps > 28, 'a moving device keeps 30 fps');
+    ctx.scene.onBeforeRenderObservable.remove(cleaning);
+    display.advance(200);
+    assert.ok(measure(2000).fps < 13);
+    ctx.requestRender();
+    assert.ok(measure(200).gap < 40);
+    display.advance(1000);
+    touch();
+    assert.ok(measure(1000).fps > refreshRate * .95, 'a touch brings the full rate back');
+  }, { refreshRate });
+  const rateAfterAMinute = (weatherCode: number, search: string, dayDemo = false, webgpu = false) => {
+    let fps = 0;
+    simulateBoard(board => {
+      if (dayDemo) board.ctx.scene.metadata = { ...board.ctx.scene.metadata, alwaysAnimateWeather: true };
+      const { measure } = rain(board, weatherCode);
+      board.display.advance(70_000);
+      fps = measure(3000).fps;
+    }, { search }, webgpu);
+    return fps;
+  };
+  assert.ok(rateAfterAMinute(63, '?device=desktop') > 28, 'desktop keeps 30 fps');
+  assert.ok(rateAfterAMinute(95, '?device=tablet') > 28, 'lightning is too short for 12 fps');
+  assert.ok(rateAfterAMinute(63, '?device=tablet', true) > 28, 'the day demo plays without input');
+  assert.ok(rateAfterAMinute(63, '?device=tablet', false, true) > 28, 'WebGPU never sleeps between frames');
+});
+
+test('the change monitor tells weather in motion from every other change', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    new ArcRotateCamera('camera', 0, 1, 10, Vector3.Zero(), scene);
+    const box = MeshBuilder.CreateBox('box', {}, scene), cloud = MeshBuilder.CreateBox('cloud', {}, scene);
+    cloud.metadata = { ambientMotion: true };
+    const monitor = new SceneChangeMonitor(scene);
+    const check = () => { scene.render(); return [monitor.check(), monitor.ambientOnly, monitor.lastReason]; };
+    for (let i = 0; i < 3; i++) check();
+    assert.deepEqual(check(), [false, false, '']);
+    scene.metadata = { weatherAnimating: true };
+    assert.deepEqual(check(), [true, true, 'weather']);
+    cloud.position.x = 1;
+    assert.deepEqual(check(), [true, true, 'weather']);
+    box.position.x = 1;
+    assert.deepEqual(check(), [true, false, 'moved box'], 'names the cause that needs the higher rate');
+    scene.metadata = { weatherAnimating: true, lightning: true };
+    assert.deepEqual(check(), [true, false, 'weather']);
+    scene.metadata = {};
+    cloud.position.x = 2;
+    assert.deepEqual(check(), [true, true, 'moved cloud']);
+  } finally { scene.dispose(); engine.dispose(); }
+});

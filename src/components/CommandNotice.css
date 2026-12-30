@@ -1,6 +1,7 @@
 .command-notice {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  /* Below the logo row, whose buttons grow with the scale of the controls. */
+  top: calc(env(safe-area-inset-top, 0px) + 36px + 36px * var(--ui-scale, 1));
   left: calc(env(safe-area-inset-left, 0px) + 32px);
   z-index: 120;
   max-width: min(320px, calc(100vw - 48px));
@@ -23,6 +24,12 @@
 .command-notice.visible {
   opacity: 1;
   transform: none;
+}
+
+/* Up to this width date, weather and toolbar can move below the logo (uiScale.css, kiosk.css). */
+@media (max-width: 900px) {
+  .command-notice { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); left: calc(env(safe-area-inset-left, 0px) + 18px); }
+  .dashboard:has(.walkthrough-controls) .command-notice { bottom: calc(env(safe-area-inset-bottom, 0px) + 170px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

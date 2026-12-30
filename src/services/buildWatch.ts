@@ -5,6 +5,8 @@
  * nobody interacts, and reloads after a failed chunk load (at most once a minute).
  */
 
+import { mayReload } from './reloadGuard.ts';
+
 declare const __HOMETWIN_BUILD__: string;
 
 /** True when the server offers a different production build than the one running. */
@@ -59,8 +61,9 @@ async function fetchRemoteBuild(): Promise<string | null> {
 
 /**
  * Poll version.json and reload when a newer build is deployed, with the same
- * quiet rule as watchSharedUpdates: 20 s without pointer or key input and the
- * page visible. Development builds ('dev') never reload.
+ * quiet rule as watchSharedUpdates: 20 s without pointer or key input, the page
+ * visible and nothing half entered (reloadGuard.ts). Development builds ('dev')
+ * never reload.
  */
 export function watchBuildUpdates(intervalMs = 5 * 60_000, quietMs = 20_000): () => void {
   const current = typeof __HOMETWIN_BUILD__ === 'string' ? __HOMETWIN_BUILD__ : 'dev';
@@ -74,7 +77,8 @@ export function watchBuildUpdates(intervalMs = 5 * 60_000, quietMs = 20_000): ()
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const tryReload = () => {
     if (stopped) return;
-    if (Date.now() - lastInput < quietMs || document.hidden) { retryTimer = setTimeout(tryReload, 5000); return; }
+    const idle = Date.now() - lastInput;
+    if (idle < quietMs || document.hidden || !mayReload(idle)) { retryTimer = setTimeout(tryReload, 5000); return; }
     // A reload in the last minute (stale chunk): try again once the guard allows it,
     // since this build is already marked as tried for the tab session.
     if (!reloadOnce()) retryTimer = setTimeout(tryReload, 60_000);

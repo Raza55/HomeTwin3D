@@ -6,11 +6,11 @@ import {
   Compass, Github, Upload, RefreshCw, AlertTriangle, Clapperboard,
   PencilRuler, LogOut,
 } from 'lucide-react';
-import { haSocketUrl, type HAConnectionStatus } from '../services/haWebSocket';
+import { forgetRejectedLogin, haSocketUrl, type HAConnectionStatus } from '../services/haWebSocket';
 import type { HASettings } from '../types';
 import SharedInstallationSettings from './SharedInstallationSettings';
 import { getConfig, getModelBlob, resetConfig, updateConfig, exportBackup, importBackup, uploadModel, restoreModel } from '../services/configApi';
-import { clearSettings, getSetting, getSettings, updateSettings, DEFAULT_CAMERA_SENSITIVITY, type CameraSensitivity } from '../services/settingsStore';
+import { getSetting, getSettings, updateSettings, DEFAULT_CAMERA_SENSITIVITY, type CameraSensitivity } from '../services/settingsStore';
 import { MODEL_SCALE_MAX, MODEL_SCALE_MIN, normalizeModelScale } from '../babylon/SceneScale';
 import { useDemoMode } from '../contexts/DemoModeContext';
 import { useCameraControls, type CameraControlsFlags } from '../contexts/CameraControlsContext';
@@ -206,6 +206,7 @@ export default function SettingsModal({
 
   const [section, setSection] = useState<Section>('main');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetStatus, setResetStatus] = useState<'idle' | 'running' | 'error'>('idle');
   const [haUrl, setHaUrl] = useState(haSettings.url);
   const [haPort, setHaPort] = useState(haSettings.port);
   const [haToken, setHaToken] = useState(haSettings.token);
@@ -265,6 +266,7 @@ export default function SettingsModal({
     if (!open) return;
     setSection('main');
     setConfirmReset(false);
+    setResetStatus('idle');
     setModelScaleValue(String(normalizeModelScale(getConfig().model?.scale)));
     setModelReplaceStatus('idle');
     setSelectedModelFile(null);
@@ -419,6 +421,7 @@ export default function SettingsModal({
         clearTimeout(timeout);
         ws.close();
         setHaSaveStatus('success');
+        forgetRejectedLogin(); // the board may have been told to wait with this very token
         onHASettingsSave({ url: haUrl, port: haPort, token: haToken });
         setTimeout(() => setHaSaveStatus('idle'), 2000);
       } else if (msg.type === 'auth_invalid') {
@@ -435,6 +438,19 @@ export default function SettingsModal({
       resetError();
     };
   }, [haUrl, haPort, haToken, onHASettingsSave]);
+
+  const handleReset = useCallback(async () => {
+    setResetStatus('running');
+    try {
+      await resetConfig();
+    } catch (error) {
+      console.error('[Reset] Not everything was deleted:', error);
+      setResetStatus('error');
+      return;
+    }
+    onClose();
+    navigate('/onboarding');
+  }, [navigate, onClose]);
 
   const compassRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
@@ -1016,16 +1032,13 @@ export default function SettingsModal({
                         <button
                           type="button"
                           className="settings-btn danger solid"
-                          onClick={async () => {
-                            await resetConfig();
-                            clearSettings();
-                            onClose();
-                            navigate('/onboarding');
-                          }}
+                          disabled={resetStatus === 'running'}
+                          onClick={() => { void handleReset(); }}
                         >
                           {t('common.confirm')}
                         </button>
-                        <button type="button" className="settings-btn" onClick={() => setConfirmReset(false)}>{t('common.cancel')}</button>
+                        <button type="button" className="settings-btn" disabled={resetStatus === 'running'} onClick={() => { setConfirmReset(false); setResetStatus('idle'); }}>{t('common.cancel')}</button>
+                        {resetStatus === 'error' && <span className="settings-inline-feedback error" role="alert">{t('settings.resetFailed')}</span>}
                       </>
                     ) : (
                       <button type="button" className="settings-btn danger" onClick={() => setConfirmReset(true)}>

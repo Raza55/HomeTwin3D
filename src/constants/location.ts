@@ -1,4 +1,4 @@
-import { installation } from '../services/installationConfig.ts';
+import { coarseCoordinate, installation } from '../services/installationConfig.ts';
 
 const EXAMPLE_LOCATION = {
   label: 'Beispielstandort',
@@ -16,10 +16,11 @@ export const SYSTEM_LOCATION = {
   get longitude(): number { return installation.location?.longitude ?? EXAMPLE_LOCATION.longitude; },
 };
 
+/** Position for the stored and shared configuration; a connected board uses the exact one of Home Assistant. */
 export function systemLocationWithNorthOffset(northOffset?: number) {
   return {
-    latitude: SYSTEM_LOCATION.latitude,
-    longitude: SYSTEM_LOCATION.longitude,
+    latitude: coarseCoordinate(SYSTEM_LOCATION.latitude),
+    longitude: coarseCoordinate(SYSTEM_LOCATION.longitude),
     ...(northOffset !== undefined ? { northOffset } : {}),
   };
 }

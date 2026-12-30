@@ -1,6 +1,6 @@
 # Modified for HomeTwin3D: independent add-on identity and release series. See ../ORIGIN.md.
 name: "HomeTwin3D"
-version: "0.5.108"
+version: "0.5.109"
 slug: "hometwin3d"
 description: "Independent 3D home dashboard for Home Assistant"
 url: "https://github.com/Raza55/HomeTwin3D"
@@ -20,6 +20,9 @@ webui: "http://[HOST]:[PORT:8099]"
 # "addon_configs" Samba share (initial import) and included in HA backups.
 map:
   - addon_config:rw
+# Unfinished uploads (run.sh) do not belong in backups.
+backup_exclude:
+  - "*/shared-tmp/*"
 # Calendar API: reads and writes HA calendars through the Supervisor (calendar-api.mjs).
 homeassistant_api: true
 init: false

@@ -29,31 +29,44 @@ function num(value: string): number {
   return /^\d+$/.test(value) ? Number(value) : NUMBER_WORDS[value] ?? NaN;
 }
 
+/** Words that count something: the numbers after them are no time ("Kapitel 3-5", "Raum 10-12"). */
+const COUNTED = /^(?:s|seiten?|kap|kapitel|aufgaben?|nr|nummern?|raum|räume|zimmer|klassen?|lektion(?:en)?|übung(?:en)?|teile?|band|bände|folgen?|gleis|gruppen?|blatt|blätter)\.?$/i;
+
 export function parseQuickText(input: string, now = new Date()): QuickParse {
   let text = ` ${input.trim()} `;
   const result: QuickParse = { title: '' };
+  /** Uses the first match that `fn` accepts and removes it from the text. */
   const take = (re: RegExp, fn: (m: RegExpMatchArray) => boolean | void) => {
-    const m = text.match(re);
-    if (m && fn(m) !== false) text = text.replace(m[0], ' ');
+    const every = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    for (const m of text.matchAll(every)) {
+      if (fn(m) === false) continue;
+      text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
+      return;
+    }
   };
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
   take(/\s(ganztägig|ganztags|den ganzen tag)(?=[\s,.!?])/i, () => { result.allDay = true; });
 
+  // Undefined for a day that does not exist (31 April). Without a year: the next such day.
+  const dayOf = (day: number, month: number, year?: number): string | undefined => {
+    for (const y of year ? [year < 100 ? year + 2000 : year] : [today.getFullYear(), today.getFullYear() + 1]) {
+      const date = new Date(y, month, day);
+      if (date.getMonth() === month && (year || date >= today)) return ymd(date);
+    }
+  };
+
   // Dates: 12.10.(2026), 12. Oktober (2026)
   take(/\s(\d{1,2})\.(\d{1,2})\.(\d{2,4})?(?=[\s,!?])/, m => {
-    let year = m[3] ? Number(m[3]) : today.getFullYear();
-    if (year < 100) year += 2000;
-    const date = new Date(year, Number(m[2]) - 1, Number(m[1]));
-    if (date.getMonth() !== Number(m[2]) - 1) return false;
-    if (!m[3] && date < today) date.setFullYear(year + 1);
-    result.date = ymd(date);
+    const date = dayOf(Number(m[1]), Number(m[2]) - 1, m[3] ? Number(m[3]) : undefined);
+    if (!date) return false;
+    result.date = date;
   });
   if (!result.date) take(/\s(\d{1,2})\.?\s+(jan|feb|mär|maer|apr|mai|jun|jul|aug|sep|okt|nov|dez)[a-zä]*\.?(?:\s+(\d{4}))?(?=[\s,.!?])/i, m => {
     const month = MONTHS.indexOf(m[2].toLowerCase().replace('maer', 'mär'));
-    const date = new Date(m[3] ? Number(m[3]) : today.getFullYear(), month, Number(m[1]));
-    if (!m[3] && date < today) date.setFullYear(date.getFullYear() + 1);
-    result.date = ymd(date);
+    const date = dayOf(Number(m[1]), month, m[3] ? Number(m[3]) : undefined);
+    if (!date) return false;
+    result.date = date;
   });
   if (!result.date) take(/\s(heute|übermorgen|morgen)(?!s)(?=[\s,.!?])/i, m => {
     const offset = { heute: 0, morgen: 1, übermorgen: 2 }[m[1].toLowerCase() as 'heute'] ?? 0;
@@ -80,6 +93,12 @@ export function parseQuickText(input: string, now = new Date()): QuickParse {
     const start = toMinutes(num(m[1].toLowerCase()), Number(m[2] ?? 0));
     let end = toMinutes(num(m[3].toLowerCase()), Number(m[4] ?? 0));
     if (Number.isNaN(start) || Number.isNaN(end)) return false;
+    // Bare numbers are a time only where nothing speaks against it
+    if (!m[2] && !m[4] && !/uhr|^\s*von\s/i.test(m[0])) {
+      const before = text.slice(0, m.index).trim().split(/\s+/).pop() ?? '';
+      if (COUNTED.test(before)) return false;
+      if (start < 7 * 60 && !result.date && !period) return false;
+    }
     if (end <= start && end + 720 > start) end += 720; // "von 11 bis 1"
     if (end <= start) return false;
     result.startMinutes = start;

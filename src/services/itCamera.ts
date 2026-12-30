@@ -7,3 +7,12 @@ export function itCameraUrl(path: unknown, entityId: string, base: string): stri
     return url.href;
   } catch { return; }
 }
+
+/**
+ * A still picture through this server's own proxy, so WebGL may use it. Resolved against
+ * the page: the add-on build has a relative base and can be served below a sub path.
+ */
+export function stillProxyUrl(route: 'ha-camera' | 'ha-media', entityId: string, search: string,
+  app: string | URL = new URL(import.meta.env.BASE_URL, window.location.href)): string {
+  return new URL(`${route}/${entityId}${search}`, app).href;
+}

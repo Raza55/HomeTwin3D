@@ -76,6 +76,30 @@ export async function pollShopping(conn: HALike, list: string, cache: ShoppingLi
   } catch (err) { cache.lists = null; throw err; }
 }
 
+/** Checks the list while the page is open, without help from Home Assistant. */
+export const POLL_MS = 15_000;
+/** The same as a safety net while Home Assistant announces changes itself. */
+export const SAFETY_POLL_MS = 60_000;
+/** Every POLL_MS: is the next load due, `sinceMs` after the last good one? */
+export const pollDue = (announced: boolean, sinceMs: number): boolean => !announced || sinceMs > SAFETY_POLL_MS - POLL_MS / 2;
+
+/**
+ * Tells about changes of a todo list. Home Assistant sends the items along, but an empty list
+ * for one that is unavailable, too: so this is only the signal to load, which can tell the two
+ * apart. The first call comes right after the subscription; without one it was refused.
+ * Older versions push the same items again after every refresh, and a list that Home Assistant
+ * polls is refreshed by each load: only other items count, or one load would cause the next.
+ */
+export function watchShoppingList(conn: HALike, entity: string, onChange: () => void): () => void {
+  let known: string | undefined;
+  return conn.subscribe?.({ type: 'todo/item/subscribe', entity_id: entity }, event => {
+    const items = JSON.stringify(event) ?? '';
+    if (items === known) return;
+    known = items;
+    onChange();
+  }) ?? (() => {});
+}
+
 export const withStatus = (items: ShoppingItem[], uid: string, status: ShoppingItem['status']): ShoppingItem[] =>
   items.map(i => i.uid === uid ? { ...i, status } : i);
 

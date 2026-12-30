@@ -1,4 +1,4 @@
-import { SceneLoader, type ISceneLoaderProgressEvent } from '@babylonjs/core/Loading/sceneLoader.js';
+import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
@@ -11,7 +11,6 @@ import { Scene } from '@babylonjs/core/scene.js';
 import '@babylonjs/loaders/glTF';
 import type { ModelObjectOverride, ModelObjectTransform } from '../types';
 import { prepareWindowGlass, simplifyRefractiveGlass } from './WindowGlass';
-import { optimizeTransmissionPass } from './TransmissionCulling';
 import { setupMetalReflections } from './MetalReflections';
 import { normalizeModelScale } from './SceneScale';
 import { readFloorplanManifest } from '../services/floorplanImport';
@@ -81,20 +80,20 @@ export async function loadModel(
 
   const t0 = performance.now();
   const floorplan = source instanceof Blob ? await readFloorplanManifest(source) : undefined;
-  const result = await SceneLoader.ImportMeshAsync(
-    '',
-    dir,
-    file,
-    scene,
-    (evt: ISceneLoaderProgressEvent) => {
+  const result = await ImportMeshAsync(file, scene, {
+    rootUrl: dir,
+    onProgress: (evt) => {
       if (evt.lengthComputable && onProgress) {
         onProgress(Math.round((evt.loaded / evt.total) * 100));
       }
     },
-    blobUrl ? '.glb' : undefined, // hint Babylon to use the glTF loader for blob URLs
-  );
+    pluginExtension: blobUrl ? '.glb' : undefined, // hint Babylon to use the glTF loader for blob URLs
+    // simplifyRefractiveGlass() below leaves no refraction, so the helper's copy of the opaque
+    // scene (1024 px, half float, four samples) would only take graphics memory and keep every
+    // replaced mesh alive.
+    pluginOptions: { gltf: { dontUseTransmissionHelper: true } },
+  });
   result.animationGroups.filter(g=>g.name.startsWith('3Dash_Appliance_')).forEach(g=>g.stop());
-  optimizeTransmissionPass(scene);
   console.log(`[ModelLoader] loaded in ${(performance.now() - t0).toFixed(0)}ms`);
 
   // Collect solid meshes first; bounds are computed after overrides and scaling.

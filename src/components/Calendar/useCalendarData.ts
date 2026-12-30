@@ -29,10 +29,13 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [status, setStatus] = useState<CalendarStatus>(backend ? 'loading' : 'offline');
   const [byCalendar, setByCalendar] = useState<Record<string, CalEvent[]>>({});
+  /** Without a connection: the time up to which the shown events were followed. */
+  const [offlineSince, setOfflineSince] = useState<Date | null>(null);
 
   // Calendar list; retried while the connection is still coming up
   useEffect(() => {
     setByCalendar({});
+    setOfflineSince(null);
     if (!backend) { setStatus('offline'); setCalendars([]); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -48,8 +51,17 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
     // reconnect and once more when the integrations have had time to load.
     let connected = conn?.isConnected ?? false;
     let settle: ReturnType<typeof setTimeout>;
+    let misses = 0, checked = Date.now(), seen = checked, trusted = checked;
     const watch = setInterval(() => {
       const now = conn?.isConnected ?? false;
+      // After a sleep the old socket looks alive until its next ping fails: not counted as seen.
+      // The same after the clock was set back, so that the time shown is not in the future.
+      const time = Date.now();
+      if (Math.abs(time - checked) > 90_000) trusted = time + 30_000;
+      checked = time;
+      if (now) { misses = 0; setOfflineSince(null); if (time >= trusted) seen = time; }
+      // A dropped socket tries again after 5 s: only later than that is it more than a short interruption
+      else if (++misses === 4) setOfflineSince(new Date(seen));
       if (now && !connected) { clearTimeout(timer); load(); clearTimeout(settle); settle = setTimeout(load, 45_000); }
       connected = now;
     }, 2000);
@@ -87,5 +99,5 @@ export function useCalendarData(start: Date, end: Date, hidden: string[] = [], e
     [byCalendar],
   );
   const failingCalendars = useMemo(() => calendars.filter(c => failing.includes(c.entityId)), [calendars, failing]);
-  return { backend, calendars, events, status, refresh, failingCalendars };
+  return { backend, calendars, events, status, refresh, failingCalendars, offlineSince };
 }

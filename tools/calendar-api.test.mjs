@@ -166,7 +166,7 @@ test('WebSocket client: auth, request, subscription snapshot with unsubscribe', 
       const msg = JSON.parse(raw);
       sent.push(msg);
       if (msg.type === 'auth') queueMicrotask(() => this.receive({ type: msg.access_token === 'tok' ? 'auth_ok' : 'auth_invalid' }));
-      else if (msg.type === 'get_states') queueMicrotask(() => this.receive({ type: 'result', id: msg.id, success: true, result: [1, 2] }));
+      else if (msg.type === 'get_states') queueMicrotask(() => { this.onmessage?.({ data: null }); /* seen from Node's client */ this.receive({ type: 'result', id: msg.id, success: true, result: [1, 2] }); });
       else if (msg.type === 'calendar/event/subscribe') queueMicrotask(() => {
         this.receive({ type: 'result', id: msg.id, success: true, result: null });
         this.receive({ type: 'event', id: msg.id, event: { events: [{ summary: 'A', uid: 'u1' }] } });

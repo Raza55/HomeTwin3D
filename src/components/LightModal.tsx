@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Lightbulb } from 'lucide-react';
 import ModalHeader from './ModalHeader';
-import ColorWheel, { hslToRgb } from './ColorWheel';
+import ColorWheel from './ColorWheel';
 import { miredToKelvin } from '../utils/color';
 import { whiteChannelLevel } from '../utils/lightWhiteChannel';
 import type { HAState, LightSceneOption } from '../types';
@@ -20,7 +20,8 @@ interface Props {
   onToggle: (entityId: string) => Promise<void>;
   onBrightness: (entityId: string, brightness: number) => Promise<void>;
   onColorTemp: (entityId: string, colorTempKelvin: number) => Promise<void>;
-  onColor: (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) => Promise<void>;
+  /** Without a brightness: the lamp keeps its level, and one that is off comes on with its last level. */
+  onColor: (entityId: string, hue: number, saturation: number) => Promise<void>;
   onWhiteChannel: (entityId: string, white: number) => Promise<void>;
   onEffect: (entityId: string, effect: string) => Promise<void>;
   onActivateScene: (entityId: string) => void;
@@ -41,6 +42,8 @@ function clamp(value: number, min: number, max: number): number {
 function toNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
+
+const isReachable = (state?: HAState | null) => !!state && state.state !== 'unavailable' && state.state !== 'unknown';
 
 function rgbToHueSat([r, g, b]: [number, number, number]): { h: number; s: number } {
   const rn = r / 255;
@@ -105,12 +108,11 @@ function deriveLightSupport(state: HAState | null, modes: string[], effectCount:
 
   const attrs = state?.attributes;
   const colorMode = typeof attrs?.color_mode === 'string' ? attrs.color_mode.toLowerCase() : '';
-  const hasState = !!state && state.state !== 'unavailable' && state.state !== 'unknown';
 
   // Fallback for older/limited integrations that do not expose supported_color_modes:
   // only show controls that are evidenced by actual HA attributes.
   return {
-    brightness: hasState && typeof attrs?.brightness === 'number',
+    brightness: isReachable(state) && typeof attrs?.brightness === 'number',
     colorTemp: !!(attrs?.color_temp || attrs?.color_temp_kelvin || colorMode === 'color_temp'),
     color: !!(attrs?.rgb_color || attrs?.hs_color || attrs?.xy_color || COLOR_MODES.has(colorMode)),
     whiteChannel: typeof attrs?.white_value === 'number' || WHITE_CHANNEL_MODES.has(colorMode),
@@ -158,13 +160,19 @@ export default function LightModal({
   const minKelvin = clamp(toNumber(state?.attributes.min_color_temp_kelvin) ?? DEFAULT_MIN_KELVIN, 1000, 10000);
   const maxKelvin = clamp(toNumber(state?.attributes.max_color_temp_kelvin) ?? DEFAULT_MAX_KELVIN, minKelvin, 12000);
 
+  // The dialog is shared: a lamp that does not report a value must not show the last lamp's.
+  useEffect(() => { setColorTempKelvin(3000); setWhiteValue(0); setHue(0); setSaturation(100); setEffect(''); }, [entityId]);
+
   // Sync state when modal opens or state changes
   useEffect(() => {
+    setIsOn(state?.state === 'on');
     if (!state) return;
-    setIsOn(state.state === 'on');
     const a = state.attributes;
-    if (a.brightness !== undefined) setBrightness(clamp(a.brightness, 1, 255));
-    const kelvin = toNumber(a.color_temp_kelvin) ?? (a.color_temp !== undefined ? miredToKelvin(a.color_temp) : null);
+    // Home Assistant reports null while the lamp is off. The slider then stands at its low
+    // end: at the other one a tap for full brightness would change nothing and send nothing.
+    const level = toNumber(a.brightness), mired = toNumber(a.color_temp);
+    setBrightness(clamp(level ?? 1, 1, 255));
+    const kelvin = toNumber(a.color_temp_kelvin) ?? (mired ? miredToKelvin(mired) : null);
     if (kelvin) {
       setColorTempKelvin(clamp(kelvin, minKelvin, maxKelvin));
     }
@@ -192,9 +200,9 @@ export default function LightModal({
   const kelvin = useCommittedSlider(colorTempKelvin, (v) => entityId ? onColorTemp(entityId, v) : resolved(), undefined, entityId);
   const white = useCommittedSlider(whiteValue, (v) => entityId ? onWhiteChannel(entityId, v) : resolved(), undefined, entityId);
   const hueSlider: CommittedSlider<number> = useCommittedSlider(hue, (h: number): Promise<void> => entityId
-    ? onColor(entityId, hslToRgb(h), bright.value, { h, s: satSlider.value }) : resolved(), undefined, entityId);
+    ? onColor(entityId, h, satSlider.value) : resolved(), undefined, entityId);
   const satSlider: CommittedSlider<number> = useCommittedSlider(saturation, (s: number): Promise<void> => entityId
-    ? onColor(entityId, hslToRgb(hueSlider.value), bright.value, { h: hueSlider.value, s }) : resolved(), undefined, entityId);
+    ? onColor(entityId, hueSlider.value, s) : resolved(), undefined, entityId);
 
   const handleDoubleTapToggle = useCallback(() => {
     if (!doubleTapEntityId) return;
@@ -240,6 +248,16 @@ export default function LightModal({
   const showWhite = support.whiteChannel;
   const showEffects = support.effects;
 
+  const reachable = isReachable(state);
+  // Not while a value is being changed: a disabled slider loses the pointer, and the state may only flicker.
+  const editing = bright.value !== brightness || kelvin.value !== colorTempKelvin || white.value !== whiteValue
+    || hueSlider.value !== hue || satSlider.value !== saturation;
+  const locked = !reachable && !editing;
+  // No number while none is reported; a drag still shows its value.
+  const level = toNumber(state?.attributes.brightness) === null && bright.value === brightness ? null : Math.round(bright.value / 2.55);
+  const status = !reachable ? t('modal.unavailable') : !isOn ? t('common.off')
+    : showBrightness ? `${t('common.on')} · ${level === null ? '–' : `${level} %`}` : t('common.on');
+
   return (
     <div
       className={`modal-backdrop${visible ? ' visible' : ''}`}
@@ -254,7 +272,7 @@ export default function LightModal({
           icon={<Lightbulb size={18} strokeWidth={1.7} />}
           active={isOn}
           title={label}
-          subtitle={isOn ? `${t('common.on')} · ${Math.round(bright.value / 2.55)} %` : t('common.off')}
+          subtitle={status}
           hint={entityId ?? undefined}
           onClose={onClose}
         />
@@ -265,7 +283,7 @@ export default function LightModal({
           {/* Toggle */}
           <div className="modal-row">
             <span className="modal-label" id="light-modal-power">{t('modal.power')}</span>
-            <button type="button" className="toggle-switch" role="switch" aria-checked={isOn} aria-labelledby="light-modal-power" onClick={handleToggle}>
+            <button type="button" className="toggle-switch" role="switch" aria-checked={isOn} aria-labelledby="light-modal-power" disabled={!reachable} onClick={handleToggle}>
               <span className="toggle-track" />
               <span className="toggle-thumb" />
             </button>
@@ -275,7 +293,7 @@ export default function LightModal({
           {doubleTapEntityId && (
             <div className="modal-row">
               <span className="modal-label" id="light-modal-double-tap">{doubleTapEntityId.split('.')[1]?.replace(/_/g, ' ') || doubleTapEntityId}</span>
-              <button type="button" className="toggle-switch" role="switch" aria-checked={dtIsOn} aria-labelledby="light-modal-double-tap" onClick={handleDoubleTapToggle}>
+              <button type="button" className="toggle-switch" role="switch" aria-checked={dtIsOn} aria-labelledby="light-modal-double-tap" disabled={!isReachable(doubleTapState)} onClick={handleDoubleTapToggle}>
                 <span className="toggle-track" />
                 <span className="toggle-thumb" />
               </button>
@@ -288,7 +306,7 @@ export default function LightModal({
               <div className="slider-header">
                 <span className="modal-label">{t('modal.brightness')}</span>
                 <span className="slider-value">
-                  {Math.round((bright.value / 255) * 100)}%
+                  {level === null ? '–' : `${level}%`}
                 </span>
               </div>
               <input
@@ -298,6 +316,7 @@ export default function LightModal({
                 min={1}
                 max={255}
                 value={bright.value}
+                disabled={locked}
                 onChange={(e) => bright.onChange(parseInt(e.target.value))}
                 {...commitProps(bright)}
               />
@@ -320,6 +339,7 @@ export default function LightModal({
                 min={minKelvin}
                 max={maxKelvin}
                 value={kelvin.value}
+                disabled={locked}
                 onChange={(e) => kelvin.onChange(parseInt(e.target.value))}
                 {...commitProps(kelvin)}
               />
@@ -331,7 +351,7 @@ export default function LightModal({
             <div className="color-section">
               <span className="modal-label">{t('modal.color')}</span>
               <div className="hue-ring-wrap">
-                <ColorWheel hue={hueSlider.value} onInput={hueSlider.onChange} onChange={(h) => hueSlider.onCommit(h)} />
+                <ColorWheel hue={hueSlider.value} disabled={locked} onInput={hueSlider.onChange} onChange={(h) => hueSlider.onCommit(h)} />
               </div>
               <div className="modal-slider-wrap">
                 <div className="slider-header">
@@ -345,6 +365,7 @@ export default function LightModal({
                   min={0}
                   max={100}
                   value={satSlider.value}
+                  disabled={locked}
                   onChange={(e) => satSlider.onChange(parseInt(e.target.value))}
                   {...commitProps(satSlider)}
                 />
@@ -361,6 +382,7 @@ export default function LightModal({
                   min={minKelvin}
                   max={maxKelvin}
                   value={kelvin.value}
+                  disabled={locked}
                   onChange={(e) => kelvin.onChange(parseInt(e.target.value))}
                   {...commitProps(kelvin)}
                 />
@@ -387,6 +409,7 @@ export default function LightModal({
                 min={0}
                 max={255}
                 value={white.value}
+                disabled={locked}
                 onChange={(e) => white.onChange(parseInt(e.target.value))}
                 {...commitProps(white)}
               />
@@ -396,7 +419,7 @@ export default function LightModal({
           {showEffects && (
             <div className="modal-slider-wrap">
               <span className="modal-label">{t('modal.effect')}</span>
-              <select className="modal-select" aria-label={t('modal.effect')} value={effect} onChange={handleEffect}>
+              <select className="modal-select" aria-label={t('modal.effect')} value={effect} disabled={locked} onChange={handleEffect}>
                 <option value="">{t('common.none')}</option>
                 {effectList.map((item) => (
                   <option key={item} value={item}>{item}</option>

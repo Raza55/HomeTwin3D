@@ -1,5 +1,6 @@
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { Light } from '@babylonjs/core/Lights/light.js';
+import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine.js';
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 import type { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
@@ -37,6 +38,18 @@ export function meshWithinLightRange(light: Light, mesh: AbstractMesh, margin = 
   Vector3.ClampToRef(position, box.minimumWorld, box.maximumWorld, nearest);
   const reach = range + margin;
   return Vector3.DistanceSquared(position, nearest) <= reach * reach;
+}
+
+/**
+ * Lamp shadow maps need only one of four channels: a quarter of the graphics memory
+ * for dozens of cube maps. Without filterable float targets Babylon packs the depth
+ * into all four channels of a byte texture, so those devices keep the full format.
+ * WebGPU keeps it as well: untested there.
+ */
+export function redShadowMaps(engine: AbstractEngine): boolean {
+  const caps = engine.getCaps();
+  return !engine.isWebGPU && !!((caps.textureHalfFloatRender && caps.textureHalfFloatLinearFiltering)
+    || (caps.textureFloatRender && caps.textureFloatLinearFiltering));
 }
 
 /** Evaluate the caster list against the light's range whenever this shadow map renders. */

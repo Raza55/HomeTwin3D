@@ -118,9 +118,17 @@
   fill: #f97316;
 }
 
+.im-gauge-status.cooling {
+  fill: #38bdf8;
+}
+
 .im-gauge-status.off {
   font-size: 28px;
   fill: var(--text);
+}
+
+.im-gauge-status.unavailable {
+  font-size: 16px;
 }
 
 .im-gauge-temp-group {
@@ -156,7 +164,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 24px;
+  /* Up to seven modes share one row. */
+  flex: 0 1 66px;
+  min-width: 0;
+  padding: 8px 4px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--muted);
@@ -184,6 +195,17 @@
   background: rgba(249, 115, 22, 0.15);
   border-color: #f97316;
   color: #f97316;
+}
+
+.im-mode-side.cool.active {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.im-mode-side:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 /* TV controls */
@@ -252,7 +274,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .im-mode-side:not(.active):hover {
+  .im-mode-side:not(.active):not(:disabled):hover {
     border-color: var(--accent);
     color: var(--text);
   }

@@ -9,7 +9,7 @@ Agenten veröffentlichen parallel.
 ## Release-Ablauf
 
 1. App ändern, passende Tests und beide Builds ausführen (`npm run build`, `npm run build -- --mode addon`).
-2. Für einen **App-Release** die Version in `3dash-addon/config.yaml` erhöhen und einen Eintrag in `CHANGELOG.md` ergänzen.
+2. Für einen **App-Release** die Version in `3dash-addon/config.yaml` erhöhen und einen Eintrag in `CHANGELOG.md` ergänzen, danach `npm run changelog:addon` ausführen und `3dash-addon/CHANGELOG.md` mit einchecken.
    Reine Dokumentation braucht keine neue Version.
 3. Commit erstellen, `npm run privacy:check` ausführen. Den Pre-Push-Hook nicht umgehen.
 4. Regulär nach `origin/main` pushen, kein Force-Push.

@@ -6,6 +6,7 @@ interface Props {
   onChange: (hue: number) => void;
   /** Optional live hue while dragging, e.g. for a throttled preview on the lamp. */
   onInput?: (hue: number) => void;
+  disabled?: boolean;
 }
 
 const SIZE = 160;
@@ -41,7 +42,7 @@ export function hslToRgb(h: number): { r: number; g: number; b: number } {
   };
 }
 
-export default function ColorWheel({ hue, onChange, onInput }: Props) {
+export default function ColorWheel({ hue, onChange, onInput, disabled = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragHue, setDragHue] = useState<number | null>(null);
   const dragging = useRef(false);
@@ -111,6 +112,7 @@ export default function ColorWheel({ hue, onChange, onInput }: Props) {
   }, []);
 
   const handleStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
+    if (disabled) return;
     e.preventDefault();
     dragging.current = true;
     const coords = getCoords(e);
@@ -118,7 +120,7 @@ export default function ColorWheel({ hue, onChange, onInput }: Props) {
     const next = angleFromCenter(coords.x, coords.y);
     setDragHue(next);
     onInput?.(next);
-  }, [getCoords, onInput]);
+  }, [disabled, getCoords, onInput]);
 
   const handleMove = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (!dragging.current) return;
@@ -154,8 +156,9 @@ export default function ColorWheel({ hue, onChange, onInput }: Props) {
       style={{
         width: SIZE,
         height: SIZE,
-        cursor: 'crosshair',
-        touchAction: 'none',
+        cursor: disabled ? 'not-allowed' : 'crosshair',
+        touchAction: disabled ? 'auto' : 'none',
+        opacity: disabled ? 0.4 : 1,
       }}
     />
   );

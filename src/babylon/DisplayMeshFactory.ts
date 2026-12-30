@@ -1,6 +1,6 @@
 // Modified for HomeTwin3D: development media URL follows the Vite base. See ORIGIN.md.
 import { tvMediaRoute, resolveTVScreen, mediaArtworkUrl } from '../services/tvMedia';
-import { itCameraUrl } from '../services/itCamera';
+import { itCameraUrl, stillProxyUrl } from '../services/itCamera';
 import { getSetting } from '../services/settingsStore';
 import { buildWsUrl } from '../services/haWebSocket';
 import { drawTVMediaScreen } from './TVMediaScreen';
@@ -508,9 +508,8 @@ function updateRoutedTV(entry: DisplayMeshEntry, states: Record<string, HAState>
   // The HA add-on serves media from its own origin so WebGL can use the image.
   if (url && !local && (import.meta.env.MODE === 'addon' || import.meta.env.DEV)) {
     const mediaUrl = new URL(url);
-    const route = content.camera ? 'ha-camera/' : 'ha-media/', upstream = content.camera ? '/api/camera_proxy/' : '/api/media_player_proxy/';
-    const prefix = import.meta.env.DEV ? `${import.meta.env.BASE_URL}${route}` : `/${route}`;
-    url = `${location.origin}${prefix}${mediaUrl.pathname.slice(upstream.length)}${mediaUrl.search}`;
+    const upstream = content.camera ? '/api/camera_proxy/' : '/api/media_player_proxy/';
+    url = stillProxyUrl(content.camera ? 'ha-camera' : 'ha-media', mediaUrl.pathname.slice(upstream.length), mediaUrl.search);
   }
   // ADB snapshots and PC helper stills change without a state change or new image URL (both ~10 s).
   if (url && !local && content.artworkKind === 'screenshot') {

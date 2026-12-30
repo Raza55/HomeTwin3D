@@ -2,6 +2,7 @@ import type { AppConfig } from '../types';
 import { getConfig, writeStoredConfig } from './configApi';
 import { getModel, getObjectAsset, replaceAssets, type AssetChanges } from './storageApi';
 import { publishableInstallation, storeInstallation, type InstallationConfig } from './installationConfig';
+import { mayReload } from './reloadGuard';
 import { generateUUID } from '../utils/uuid';
 
 /**
@@ -153,6 +154,8 @@ export interface SharedSyncOptions {
   /** false: leave the 3D model as it is (phone pages); it stays marked stale for ensureSharedModel. */
   model?: boolean;
   onProgress?: DownloadProgress;
+  /** Asked after the downloads: true leaves the stored version alone, the answer is then 'conflict'. */
+  interrupted?: () => boolean;
 }
 
 /** Phone pages (shopping list, mobile start page) never render the 3D model. */
@@ -184,7 +187,7 @@ async function apply(state: SharedState, options: SharedSyncOptions = {}): Promi
   // No local writes until every download has succeeded and the manifest is still current.
   const latest = await fetchSharedState();
   if (!latest || latest === 'unavailable') throw new Error('Shared installation unavailable');
-  if (latest.revision !== state.revision || latest.updatedAt !== state.updatedAt || changed() !== stamp) throw conflict(latest.revision);
+  if (latest.revision !== state.revision || latest.updatedAt !== state.updatedAt || changed() !== stamp || options.interrupted?.()) throw conflict(latest.revision);
   const backup: AssetChanges = { objects: new Map(), deleted: [] };
   if (changes.model !== undefined) backup.model = await getModel();
   for (const id of new Set([...changes.objects.keys(), ...changes.deleted])) {
@@ -379,7 +382,7 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
     }
     if (!getSharedPin()) return { kind: 'readonly' }; // reset during the uploads: objects may be missing
     const { onboarding: _onboarding, ...shared } = config;
-    const installation = publishableInstallation() ?? current?.installation;
+    const installation = publishableInstallation() ?? publishableInstallation(current?.installation);
     const state: SharedState = { format: 1, revision, updatedAt: new Date().toISOString(), config: shared, model, objects, ...(installation ? { installation } : {}) };
     await put('state.json', JSON.stringify(state), 'application/json');
     // Old object files are removed after the new state no longer references them.
@@ -401,7 +404,8 @@ async function publishSharedNow(force: boolean): Promise<SharedStatus> {
 
 /**
  * Check for newer versions while the dashboard is open and reload once nobody
- * interacts, so wall tablets follow the latest version on their own.
+ * interacts and nothing is half entered (reloadGuard.ts), so wall tablets follow
+ * the latest version on their own.
  */
 export function watchSharedUpdates(intervalMs = 60_000, quietMs = 20_000): () => void {
   let lastInput = Date.now();
@@ -421,11 +425,15 @@ export function watchSharedUpdates(intervalMs = 60_000, quietMs = 20_000): () =>
     if (hasPendingSharedChanges() && getSharedPin()) { notify({ kind: 'conflict', revision: state.revision }); return; }
     if (stopped || waiting) return;
     waiting = true;
+    // The editor can hold the reload for a while: it shows that a newer version is waiting.
+    notify({ kind: 'conflict', revision: state.revision });
+    const busy = () => { const idle = Date.now() - lastInput; return idle < quietMs || !mayReload(idle); };
     const tryReload = async () => {
       if (stopped) return;
-      if (Date.now() - lastInput < quietMs || document.hidden) { retryTimer = setTimeout(tryReload, 5000); return; }
-      // The board keeps showing while the new model downloads; phone pages skip it.
-      const status = await syncFromShared(4000, { model: !isPhoneRoute() });
+      if (document.hidden || busy()) { retryTimer = setTimeout(tryReload, 5000); return; }
+      // The board keeps showing while the new model downloads; phone pages skip it. Asked again before
+      // the new version replaces the stored one: a form may have been opened during the download.
+      const status = await syncFromShared(4000, { model: !isPhoneRoute(), interrupted: busy });
       if (!stopped && status.kind === 'updated') window.location.reload();
       if (status.kind === 'error') {
         const count = failed.revision === state.revision ? failed.count + 1 : 1;

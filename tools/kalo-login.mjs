@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// One-time helper to obtain a KALO offline refresh token for the HomeTwin3D add-on.
+// One-time helper to find the KALO ids for the HomeTwin3D add-on options.
 // Run it locally; it talks only to KALO. Nothing is stored except a short-lived PKCE
-// file in .private/ (gitignored), and the token is printed to your terminal only so
-// you can paste it into the add-on option "kalo_refresh_token". The add-on then
-// refreshes on its own. Direct password login is disabled for the public client, so
-// this uses the normal browser login (Authorization Code + PKCE) with offline access.
+// file in .private/ (gitignored). The add-on itself signs in with the options
+// "kalo_username" and "kalo_password"; this helper uses the normal browser login
+// (Authorization Code + PKCE) and never prints the token it receives.
 //
 // Step 1 — start the flow:
 //     node tools/kalo-login.mjs
@@ -110,8 +109,7 @@ async function exchange(code) {
   } catch { /* ID discovery is best-effort */ }
 
   console.log('\n--- In die HomeTwin3D-Add-on-Konfiguration eintragen ---');
-  console.log('kalo_refresh_token: (der folgende Wert, GEHEIM halten)\n');
-  console.log(data.refresh_token);
+  console.log('kalo_username und kalo_password: deine Zugangsdaten bei KALO');
   console.log('\nkalo_resident_id / kalo_billing_unit / kalo_occupancy_id / kalo_residential_unit:');
   console.log('aus den api.kalo.de-URLs: .../residents/<RESIDENT>/billing-units/<BILLING>/residential-units/<RESIDENTIAL>/occupancies/<OCCUPANCY>/...');
 }

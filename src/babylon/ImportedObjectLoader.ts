@@ -13,6 +13,7 @@ import '@babylonjs/loaders/OBJ';
 import '@babylonjs/loaders/STL';
 import type { ImportedModelObjectConfig, ModelObjectTransform } from '../types';
 import { applyModelObjectTransform } from './ModelLoader';
+import { optimizeTransmissionPass } from './TransmissionCulling';
 
 export interface ImportedObjectLoadResult {
   root: Mesh;
@@ -60,6 +61,9 @@ export async function loadImportedObject(
     },
     `.${config.format}`,
   );
+  // Imported glass keeps its real refraction: without the culling, the helper it brings
+  // along would draw the whole scene a second time in every frame.
+  optimizeTransmissionPass(scene);
 
   const importedNodes = result.meshes.filter((node): node is AbstractMesh => node instanceof AbstractMesh);
   const solidMeshes = importedNodes.filter((mesh) => mesh.getTotalVertices?.() > 0);

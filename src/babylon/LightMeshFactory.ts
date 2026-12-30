@@ -12,7 +12,7 @@ import type { Node } from '@babylonjs/core/node.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import type { LightConfig, LightPart, LightPosition, LightSize } from '../types';
 import { createFloorplanLightRig, type FloorplanLightRig } from './FloorplanLighting';
-import { limitShadowCastersToRange } from './ShadowRange';
+import { limitShadowCastersToRange, redShadowMaps } from './ShadowRange';
 import { isBatchedTouchZone, registerTouchZone } from './TouchZoneBatch';
 
 export interface LightMeshEntry {
@@ -26,6 +26,8 @@ export interface LightMeshEntry {
   /** Additional sub-lights spread along a strip. Empty for non-strip lights. */
   stripLights: Array<PointLight | SpotLight>;
   shadowGen?: ShadowGenerator;
+  /** The light that casts the shadow, also while shadows are switched off. */
+  shadowLight?: PointLight | SpotLight;
   /** Custom hitbox mesh for click detection. Invisible by default, shown when editing. */
   hitboxMesh?: Mesh;
   hitboxMat?: StandardMaterial;
@@ -131,6 +133,7 @@ export function createLightMesh(
   let pointLight: PointLight | SpotLight | undefined;
   let floorplanRig: FloorplanLightRig | undefined;
   let shadowGen: ShadowGenerator | undefined;
+  let shadowLight: PointLight | SpotLight | undefined;
   const stripLights: Array<PointLight | SpotLight> = [];
 
   if (withPointLight && cfg.emitters?.length) {
@@ -172,10 +175,7 @@ export function createLightMesh(
 
       // Shadow generator on the center sub-light only (best coverage, cheaper)
       const centerIdx = Math.floor(count / 2);
-      const shadowLight = stripLights[centerIdx];
-      if (canCreateShadow) {
-        shadowGen = createPointShadowGen(shadowLight, shadowCasters!, shadowResolution);
-      }
+      shadowLight = stripLights[centerIdx];
     } else {
       // Single point light at entity position
       pointLight = new PointLight(`pl_${id}`, pos, scene);
@@ -183,11 +183,9 @@ export function createLightMesh(
       pointLight.setEnabled(false);
       pointLight.range = (singleRange ?? 7) * sceneScale;
       pointLight.diffuse = new Color3(1, 0.9, 0.7);
-
-      if (canCreateShadow) {
-        shadowGen = createPointShadowGen(pointLight, shadowCasters!, shadowResolution);
-      }
+      shadowLight = pointLight;
     }
+    if (canCreateShadow) shadowGen = createPointShadowGen(shadowLight, shadowCasters!, shadowResolution);
   }
 
   // Create custom hitbox mesh if configured (or auto-create for multi-part)
@@ -259,6 +257,7 @@ export function createLightMesh(
     light: pointLight,
     stripLights,
     shadowGen,
+    shadowLight,
     hitboxMesh,
     hitboxMat,
     fixtureMeshes,
@@ -385,12 +384,12 @@ export function updateLightInteractionVisual(entry: LightMeshEntry, color: Color
 }
 
 /** Create a shadow generator for a PointLight. */
-function createPointShadowGen(
+export function createPointShadowGen(
   light: PointLight | SpotLight,
   shadowCasters: AbstractMesh[],
   resolution = 512,
 ): ShadowGenerator {
-  const sg = new ShadowGenerator(resolution, light);
+  const sg = new ShadowGenerator(resolution, light, undefined, undefined, redShadowMaps(light.getEngine()));
   sg.usePercentageCloserFiltering = true;
   sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
   sg.bias = 0;

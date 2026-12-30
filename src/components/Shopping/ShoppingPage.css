@@ -8,7 +8,7 @@
 .shopping-header > div { flex:1; min-width:0; }
 .shopping-header h1 { font-size:clamp(21px, 5vw, 30px); margin:3px 0 0; display:flex; align-items:center; gap:9px; }
 .shopping-eyebrow { font-size:10px; letter-spacing:2px; opacity:.6; }
-.shopping-back { color:inherit; text-decoration:none; padding:10px; }
+.shopping-page .shopping-back { color:inherit; text-decoration:none; padding:10px; }
 .shopping-page label { display:block; font-weight:600; margin:0 0 9px; }
 .shopping-source select { width:100%; min-height:48px; border:1px solid color-mix(in srgb, currentColor 22%, transparent); background:var(--bg, #111820); border-radius:12px; padding:10px; font-size:16px; }
 .shopping-sync, .shopping-hint { font-size:13px; opacity:.75; line-height:1.5; }

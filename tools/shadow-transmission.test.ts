@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NullEngine, Scene, MeshBuilder, StandardMaterial, Vector3, DirectionalLight, PointLight, ShadowGenerator, ArcRotateCamera, RenderTargetTexture, TransformNode } from '@babylonjs/core';
-import { batchStaticSunShadows } from '../src/babylon/ShadowCasterBatch';
+import { NullEngine, Scene, MeshBuilder, StandardMaterial, Vector3, DirectionalLight, PointLight, ShadowGenerator, ArcRotateCamera, RenderTargetTexture, TransformNode, PBRMaterial, Ray, type AbstractMesh, type Geometry } from '@babylonjs/core';
+import { batchStaticSunShadows, rebatchSunShadows } from '../src/babylon/ShadowCasterBatch';
+import { releasePickCache } from '../src/babylon/PickCache';
+import { setupMirrorProbes } from '../src/babylon/MirrorProbes';
 import { optimizeTransmissionPass } from '../src/babylon/TransmissionCulling';
 import { setupSunShadows } from '../src/babylon/SceneManager';
 import { limitShadowCastersToRange, invalidateShadowsNear } from '../src/babylon/ShadowRange';
@@ -93,6 +95,117 @@ test('disposing shadow target restores the original list and frees proxies', () 
     meshes.forEach(m => shadow.addShadowCaster(m, false)); batchStaticSunShadows(shadow);
     assert.equal(scene.meshes.length, 4); shadow.dispose(); assert.equal(scene.meshes.length, 3);
     assert.ok(meshes.every(m => !m.isDisposed())); assert.equal(scene.materials.filter(m => m.name.startsWith('sun-shadow-batch:')).length, 0);
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+test('sun shadow batches come back after a material swap without piling up', async () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const textured = new StandardMaterial('textured', scene), sketch = new StandardMaterial('sketch', scene);
+    const meshes = Array.from({ length: 40 }, (_, i) => { const m = MeshBuilder.CreateBox(`box${i}`, {}, scene); m.material = textured; return m; });
+    const shadow = new ShadowGenerator(64, new DirectionalLight('sun', Vector3.Down(), scene)), map = shadow.getShadowMap()!;
+    rebatchSunShadows(shadow); // nothing was merged yet, so there is nothing to renew
+    meshes.forEach(m => shadow.addShadowCaster(m, false)); batchStaticSunShadows(shadow);
+    const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+    const casters = () => map.renderList!.length;
+    let proxy = map.renderList![0];
+    let refreshes = 0; map.resetRefreshCounter = () => { refreshes++; };
+    frame(); rebatchSunShadows(shadow);
+    assert.ok(map.renderList![0] === proxy, 'a standing merge is kept (edge mode change)');
+    assert.equal(refreshes, 0);
+
+    meshes.forEach(m => { m.material = sketch; }); frame();
+    assert.equal(casters(), 40, 'the swap dissolves the batches');
+    refreshes = 0; rebatchSunShadows(shadow);
+    assert.deepEqual([casters(), refreshes], [1, 1]);
+    // The dashboard rebuilds right after the swap, before any frame looked at the batches.
+    for (let i = 0; i < 6; i++) {
+      proxy = map.renderList![0];
+      meshes.forEach(m => { m.material = i % 2 ? sketch : textured; });
+      rebatchSunShadows(shadow);
+      assert.equal(casters(), 1); assert.ok(proxy.isDisposed() && map.renderList![0] !== proxy);
+      frame(); assert.equal(casters(), 1, 'the new merge fits the new materials');
+    }
+    // The energy view sees through the model: nothing to merge there, but again afterwards.
+    sketch.alpha = .45; meshes.forEach(m => { m.material = sketch; }); rebatchSunShadows(shadow);
+    assert.equal(casters(), 40);
+    meshes.forEach(m => { m.material = textured; }); rebatchSunShadows(shadow);
+    assert.equal(casters(), 1);
+    meshes.forEach(m => { m.material = sketch; }); rebatchSunShadows(shadow);
+    sketch.alpha = 1; rebatchSunShadows(shadow);
+    assert.equal(casters(), 1, 'opaque again with the same material');
+
+    assert.equal(scene.meshes.length, 41); assert.equal(scene.materials.filter(m => m.name.startsWith('sun-shadow-batch:')).length, 1);
+    await new Promise(resolve => setTimeout(resolve)); // Babylon unregisters observers in a later task
+    assert.equal(map.onDisposeObservable.observers.length, 1, 'only the last merge waits for the end of the map');
+    assert.equal(scene.onBeforeRenderObservable.observers.length, 1);
+    shadow.dispose(); assert.equal(scene.meshes.length, 40);
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+const cachedPoints = (mesh: AbstractMesh) => ((mesh as AbstractMesh & { geometry: Geometry }).geometry as unknown as { _positionsCache: unknown[] })._positionsCache.length;
+
+test('released pick caches free the points and the next pick hits the same spot', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const box = MeshBuilder.CreateBox('box', {}, scene), copy = box.createInstance('copy'); copy.position.x = 3;
+    const pick = (x: number) => scene.pickWithRay(new Ray(new Vector3(x + .2, 5, .1), Vector3.Down(), 10))!;
+    const before = [pick(0), pick(3)];
+    assert.deepEqual(before.map(hit => hit.pickedMesh?.name), ['box', 'copy']);
+    assert.ok(cachedPoints(box) > 0, 'Babylon caches the points under the expected name');
+    releasePickCache(scene);
+    assert.equal(cachedPoints(box), 0);
+    const after = [pick(0), pick(3)];
+    assert.deepEqual(after.map(hit => [hit.pickedMesh?.name, hit.distance, hit.faceId]), before.map(hit => [hit.pickedMesh?.name, hit.distance, hit.faceId]));
+    assert.ok(cachedPoints(box) > 0);
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+test('mirrors measure their room without the batches and leave no pick cache behind', t => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  let now = 10_000;
+  t.mock.method(performance, 'now', () => now);
+  try {
+    new ArcRotateCamera('camera', 0, 1, 10, Vector3.Zero(), scene);
+    const walls = MeshBuilder.CreateBox('walls', { size: 4, sideOrientation: 2 }, scene);
+    const batch = MeshBuilder.CreateBox('batch', { size: 4, sideOrientation: 2 }, scene); batch.metadata = { renderBatch: true };
+    const shadowBatch = MeshBuilder.CreateBox('shadow-batch', { size: 1.5 }, scene); shadowBatch.metadata = { shadowBatch: true };
+    const material = new PBRMaterial('mirror', scene), fallback = new RenderTargetTexture('environment', 16, scene);
+    const panels = [0, 1].map(i => { const m = MeshBuilder.CreatePlane('mirror' + i, { size: .5 }, scene); m.position.set(i, i, 1); m.material = material; return m; });
+    scene.meshes.forEach(m => m.computeWorldMatrix(true));
+    const groups = new Map([[material, [panels[0]]], [new PBRMaterial('second', scene), [panels[1]]]]);
+    const mirrors = setupMirrorProbes(scene, groups, fallback);
+    assert.ok(cachedPoints(walls) > 0, 'the rays of the setup fill the cache');
+    let batchPicks = 0; const original = batch.intersects.bind(batch);
+    batch.intersects = (...args) => { batchPicks++; return original(...args); };
+    const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+    frame(); assert.ok(cachedPoints(walls) > 0, 'the captures still need it');
+    now += 3000; frame();
+    const probe = scene.customRenderTargets[0];
+    assert.ok(probe, 'the first capture started');
+    assert.deepEqual(probe.boundingBoxSize!.asArray().map(v => +v.toFixed(3)), [4, 4, 4], 'the shadow batch in the way is ignored');
+    assert.equal(batchPicks, 0);
+    assert.ok(cachedPoints(walls) > 0, 'the second mirror is still to come');
+    for (let face = 0; face < 6; face++) for (let i = 0; i < 6; i++) probe.onAfterRenderObservable.notifyObservers(i);
+    frame();
+    assert.equal(cachedPoints(walls), 0, 'released with the last room');
+    mirrors.dispose();
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+test('without mirrors the pick cache of the scene setup is released once', async t => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  let now = 10_000;
+  t.mock.method(performance, 'now', () => now);
+  try {
+    const box = MeshBuilder.CreateBox('box', {}, scene);
+    const pick = () => scene.pickWithRay(new Ray(new Vector3(.2, 5, .1), Vector3.Down(), 10));
+    setupMirrorProbes(scene, new Map(), new RenderTargetTexture('environment', 16, scene));
+    const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+    pick(); frame(); assert.ok(cachedPoints(box) > 0);
+    now += 3000; frame(); assert.equal(cachedPoints(box), 0);
+    await new Promise(resolve => setTimeout(resolve));
+    pick(); now += 3000; frame(); assert.ok(cachedPoints(box) > 0, 'later taps keep their cache');
   } finally { scene.dispose(); engine.dispose(); }
 });
 
@@ -212,5 +325,42 @@ test('shadow refreshes spread over frames and wait for dark lamps', () => {
     lamps[8].intensity = 1;
     scene.onBeforeRenderObservable.notifyObservers(scene);
     assert.equal(resets[8], 1, 'refreshed once it lights up');
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+test('a caster that keeps moving refreshes the sun shadow a few times per second and ends in place', t => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  let now = 10_000;
+  t.mock.method(performance, 'now', () => now);
+  try {
+    const sun = new DirectionalLight('sun', new Vector3(0, -1, 0), scene);
+    const wall = MeshBuilder.CreateBox('wall', {}, scene), robot = MeshBuilder.CreateBox('robot', {}, scene);
+    const map = setupSunShadows({ sunLight: sun } as any, [wall, robot], 10, 256)!.getShadowMap()!;
+    let refreshes = 0, drawnAt = NaN;
+    map.resetRefreshCounter = () => { refreshes++; drawnAt = robot.position.x; };
+    const frame = (ms = 1000 / 60) => { now += ms; scene.incrementRenderId(); scene.onBeforeRenderObservable.notifyObservers(scene); };
+    for (let i = 0; i < 130; i++) frame(); // warm-up frames
+    const drive = (frames: number) => { refreshes = 0; for (let i = 0; i < frames; i++) { robot.position.x += .01; frame(); } return refreshes; };
+    assert.equal(drive(1), 1, 'the first move after a rest shows at once');
+    frame(2000);
+    const during = drive(60);
+    assert.ok(during >= 4 && during <= 5, `${during} refreshes in a second of movement`);
+    assert.notEqual(drawnAt, robot.position.x);
+    refreshes = 0;
+    frame(500); // the next frame of a resting board
+    assert.equal(refreshes, 1, 'one more after the movement');
+    assert.equal(drawnAt, robot.position.x, 'the shadow ends where the caster stands');
+    for (let i = 0; i < 5; i++) frame(500);
+    assert.equal(refreshes, 1);
+    drive(3); refreshes = 0;
+    wall.setEnabled(false); frame();
+    assert.equal(refreshes, 1, 'hiding a caster does not wait');
+    assert.equal(drawnAt, robot.position.x, 'and brings the pending move along');
+    robot.position.x += .01; frame();
+    assert.equal(refreshes, 1);
+    sun.direction = new Vector3(1, -1, 0); frame();
+    assert.equal(refreshes, 2, 'neither does the sun');
+    scene.metadata = { alwaysAnimateWeather: true };
+    assert.equal(drive(20), 20, 'the day demo keeps moving shadows smooth');
   } finally { scene.dispose(); engine.dispose(); }
 });

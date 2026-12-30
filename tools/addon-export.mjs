@@ -28,15 +28,20 @@ if (!existsSync(statePath)) {
 }
 const state = JSON.parse(readFileSync(statePath, 'utf8'));
 const local = { ...state.installation, ...(existsSync('.private/installation.json') ? JSON.parse(readFileSync('.private/installation.json', 'utf8')) : {}) };
+// The shared state is readable without login: about 1 km is enough for sun and weather
+// (as in src/services/installationConfig.ts).
+const coarse = degrees => Math.round(degrees * 100) / 100;
+const coarseLocation = location => ({ ...location, latitude: coarse(location.latitude), longitude: coarse(location.longitude) });
 // The media proxy target is a LAN address and stays local; the add-on proxies to HA itself.
 const installation = {
   ...(local.entities && Object.keys(local.entities).length ? { entities: local.entities } : {}),
-  ...(local.location ? { location: local.location } : {}),
+  ...(local.location ? { location: coarseLocation(local.location) } : {}),
   ...(local.author ? { author: local.author } : {}),
   ...(local.calendarStudent ? { calendarStudent: local.calendarStudent } : {}),
   ...(local.calendarOwners ? { calendarOwners: local.calendarOwners } : {}),
 };
 if (Object.keys(installation).length) state.installation = installation;
+if (state.config?.location) state.config.location = coarseLocation(state.config.location);
 
 const objectFile = object => `objects/${object.id}.${String(object.format).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');

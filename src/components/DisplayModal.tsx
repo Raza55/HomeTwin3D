@@ -62,8 +62,9 @@ interface Props {
   states: Record<string, HAState>;
   visible: boolean;
   onClose: () => void;
-  onSetTemperature: (entityId: string, temperature: number) => void;
-  onSetHvacMode: (entityId: string, mode: string) => void;
+  /** A rejected command puts the thermostat back to what Home Assistant reports. */
+  onSetTemperature: (entityId: string, temperature: number) => Promise<void> | void;
+  onSetHvacMode: (entityId: string, mode: string) => Promise<void> | void;
   onMediaTurnOn: (entityId: string) => void;
   onMediaTurnOff: (entityId: string) => void;
   onMediaPlayPause: (entityId: string) => void;
@@ -155,30 +156,43 @@ function SensorGraph({ entityId, label, unit, precision }: {
   );
 }
 
+/** Buttons in this order; a thermostat gets those it offers in `hvac_modes`. */
+const HVAC_MODES = [
+  { mode: 'off', labelKey: 'modal.off', icon: 'Power' },
+  { mode: 'heat', labelKey: 'modal.heat', icon: 'Flame' },
+  { mode: 'cool', labelKey: 'modal.hvacCool', icon: 'Snowflake' },
+  { mode: 'heat_cool', labelKey: 'modal.hvacHeatCool', icon: 'SunSnow' },
+  { mode: 'auto', labelKey: 'modal.hvacAuto', icon: 'CalendarClock' },
+  { mode: 'dry', labelKey: 'modal.hvacDry', icon: 'Droplets' },
+  { mode: 'fan_only', labelKey: 'modal.hvacFanOnly', icon: 'Fan' },
+];
+
 /** Climate gauge section for a climate entity. */
 function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode }: {
   entityId: string;
   climateState: HAState | undefined;
-  onSetTemperature: (entityId: string, temperature: number) => void;
-  onSetHvacMode: (entityId: string, mode: string) => void;
-}) {
+} & Pick<Props, 'onSetTemperature' | 'onSetHvacMode'>) {
   const t = useTranslation();
   const [targetTemp, setTargetTemp] = useState(20);
-  const [hvacMode, setHvacMode] = useState('off');
+  const [hvacMode, setHvacMode] = useState(climateState?.state ?? 'unavailable');
   const svgRef = useRef<SVGSVGElement>(null);
   const dragging = useRef(false);
   const commitTimer = useRef<ReturnType<typeof setTimeout>>();
   /** Sends the temperature that is set here but not sent yet. */
   const commit = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
+  const reported = useRef(climateState);
+  reported.current = climateState;
+
+  /** Shows what Home Assistant reports: after an update and after a rejected command. */
+  const showReported = useCallback(() => {
     // An update arriving while the user turns the dial must not move it back.
-    if (!climateState || dragging.current || commit.current) return;
-    const t = climateState.attributes.temperature;
-    if (typeof t === 'number') setTargetTemp(t);
-    const m = climateState.state;
-    if (m) setHvacMode(m);
-  }, [climateState]);
+    if (!reported.current || dragging.current || commit.current) return;
+    const { temperature } = reported.current.attributes;
+    if (typeof temperature === 'number') setTargetTemp(temperature);
+    if (reported.current.state) setHvacMode(reported.current.state);
+  }, []);
+  useEffect(showReported, [climateState, showReported]);
 
   const setTempLocal = useCallback((val: number) => {
     const clamped = Math.max(
@@ -187,17 +201,18 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
     );
     setTargetTemp(clamped);
     clearTimeout(commitTimer.current);
-    commit.current = () => { commit.current = null; onSetTemperature(entityId, clamped); };
+    // The board notice reports a failure; here the dial only goes back.
+    commit.current = () => { commit.current = null; void Promise.resolve(onSetTemperature(entityId, clamped)).catch(showReported); };
     commitTimer.current = setTimeout(() => commit.current?.(), 500);
-  }, [entityId, onSetTemperature, climateState]);
+  }, [entityId, onSetTemperature, climateState, showReported]);
 
   // Closing the dialog right after a change sends it instead of dropping it.
   useEffect(() => () => { clearTimeout(commitTimer.current); commit.current?.(); }, []);
 
   const handleHvacMode = useCallback((mode: string) => {
     setHvacMode(mode);
-    onSetHvacMode(entityId, mode);
-  }, [entityId, onSetHvacMode]);
+    void Promise.resolve(onSetHvacMode(entityId, mode)).catch(showReported);
+  }, [entityId, onSetHvacMode, showReported]);
 
   const onPointerDown = useCallback(() => { dragging.current = true; }, []);
   const onPointerMove = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
@@ -212,11 +227,16 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
   const maxTemp = (climateState?.attributes.max_temp as number) ?? 30;
   const rawCurrent = climateState?.attributes.current_temperature;
   const currentTemp = typeof rawCurrent === 'number' ? rawCurrent : 0;
+  const available = !!climateState && !['unavailable', 'unknown'].includes(climateState.state);
   const isOff = hvacMode === 'off';
+  // Without a target of its own (a range, or fan only) there is nothing to show or turn.
+  const hasTarget = available && !isOff && typeof climateState.attributes.temperature === 'number';
 
-  const hvacAction = climateState?.attributes.hvac_action as string | undefined;
-  const climateStatusKey = isOff ? 'off' : (hvacAction === 'heating' ? 'heating' : 'idle');
+  const hvacAction = climateState?.attributes.hvac_action;
+  const climateStatusKey = !available ? 'unavailable' : isOff ? 'off' : (hvacAction === 'heating' || hvacAction === 'cooling' ? hvacAction : 'idle');
   const climateStatus = t(`modal.${climateStatusKey}`);
+  const offered = climateState?.attributes.hvac_modes;
+  const modes = HVAC_MODES.filter(({ mode }) => (Array.isArray(offered) ? offered : ['off', 'heat']).includes(mode));
 
   const targetAngle = tempToAngle(targetTemp, minTemp, maxTemp);
   const currentAngle = tempToAngle(currentTemp, minTemp, maxTemp);
@@ -225,8 +245,8 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
   const arcEnd = ARC_START + ARC_SWEEP;
 
   const dimEnd = Math.min(currentAngle, targetAngle);
-  const dimArcPath = !isOff && dimEnd > ARC_START ? describeArc(ARC_START, dimEnd, GAUGE_R) : '';
-  const brightArcPath = !isOff && targetAngle > currentAngle ? describeArc(currentAngle, targetAngle, GAUGE_R) : '';
+  const dimArcPath = hasTarget && dimEnd > ARC_START ? describeArc(ARC_START, dimEnd, GAUGE_R) : '';
+  const brightArcPath = hasTarget && targetAngle > currentAngle ? describeArc(currentAngle, targetAngle, GAUGE_R) : '';
   const grayArcPath = describeArc(ARC_START, arcEnd, GAUGE_R);
 
   const wholePart = Math.floor(targetTemp);
@@ -265,9 +285,11 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
             <path d={brightArcPath} fill="none" stroke="#f97316" strokeWidth={GAUGE_STROKE} strokeLinecap="round" />
           )}
 
-          <circle cx={currentDotPos.x} cy={currentDotPos.y} r={4} fill={isOff ? 'var(--muted)' : 'var(--text)'} />
+          {available && typeof rawCurrent === 'number' && (
+            <circle cx={currentDotPos.x} cy={currentDotPos.y} r={4} fill={isOff ? 'var(--muted)' : 'var(--text)'} />
+          )}
 
-          {!isOff && (
+          {hasTarget && (
             <circle
               cx={handlePos.x}
               cy={handlePos.y}
@@ -280,14 +302,14 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
 
           <text
             x={GAUGE_CX}
-            y={isOff ? GAUGE_CY + 5 : GAUGE_CY - 28}
+            y={hasTarget ? GAUGE_CY - 28 : GAUGE_CY + 5}
             textAnchor="middle"
             className={`im-gauge-status ${climateStatusKey}`}
           >
             {climateStatus}
           </text>
 
-          {!isOff && (
+          {hasTarget && (
             <g className="im-gauge-temp-group" transform="translate(-12, 0)">
               <text x={GAUGE_CX} y={GAUGE_CY + 15} textAnchor="middle">
                 <tspan className="im-gauge-temp-whole">{wholePart}</tspan>
@@ -300,24 +322,19 @@ function ClimateGauge({ entityId, climateState, onSetTemperature, onSetHvacMode 
       </div>
 
       <div className="im-mode-toggle-wrap">
-        <button
-          className={`im-mode-side${isOff ? ' active' : ''}`}
-          onClick={() => handleHvacMode('off')}
-          aria-label={t('modal.off')}
-          aria-pressed={isOff}
-          title={t('modal.off')}
-        >
-          <LucideIcon name="Snowflake" size={16} strokeWidth={1.5} />
-        </button>
-        <button
-          className={`im-mode-side heat${!isOff ? ' active' : ''}`}
-          onClick={() => handleHvacMode('heat')}
-          aria-label={t('modal.heat')}
-          aria-pressed={!isOff}
-          title={t('modal.heat')}
-        >
-          <LucideIcon name="Flame" size={16} strokeWidth={1.5} />
-        </button>
+        {modes.map(({ mode, labelKey, icon }) => (
+          <button
+            key={mode}
+            className={`im-mode-side ${mode}${mode === hvacMode ? ' active' : ''}`}
+            disabled={!available}
+            onClick={() => { if (mode !== hvacMode) handleHvacMode(mode); }}
+            aria-label={t(labelKey)}
+            aria-pressed={mode === hvacMode}
+            title={t(labelKey)}
+          >
+            <LucideIcon name={icon} size={16} strokeWidth={1.5} />
+          </button>
+        ))}
       </div>
     </div>
   );

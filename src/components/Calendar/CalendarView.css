@@ -22,6 +22,8 @@
   --cal-special: #8b5cf6;
 }
 
+/* Hold the focus when nothing inside has it (after a click on an empty spot, too), without a ring around it all */
+.cal-overlay:focus, .cal-editor:focus { outline: none; }
 .cal-overlay button { font: inherit; color: inherit; cursor: pointer; }
 .cal-overlay input, .cal-overlay textarea, .cal-overlay select { font: inherit; color: var(--text); -webkit-user-select: text; user-select: text; }
 /* iOS Safari zooms into fields under 16 px on focus (pinch zoom stays allowed) */
@@ -58,7 +60,7 @@
   white-space: nowrap;
 }
 .cal-btn:disabled { opacity: 0.5; cursor: default; }
-.cal-btn-primary { background: var(--accent); border-color: var(--accent); color: #fff !important; font-weight: 600; }
+.cal-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent) !important; font-weight: 600; }
 .cal-btn-large { min-width: 130px; font-size: 17px; }
 .cal-btn-danger { color: var(--red) !important; border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
 .cal-btn-danger.confirm { background: var(--red); color: #fff !important; }
@@ -116,7 +118,7 @@
 .cal-day-num { font-size: 17px; font-weight: 500; min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; flex: none; }
 .cal-day.weekend .cal-day-num { color: var(--muted); }
 .cal-day.holiday .cal-day-num { color: var(--cal-holiday); }
-.cal-day.today .cal-day-num { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cal-day.today .cal-day-num { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
 /* Today stands out as a whole cell: accent frame, light accent tint and a "today" label */
 .cal-day.today {
   border-color: var(--accent);
@@ -199,7 +201,8 @@
 .cal-mark-school { color: var(--cal-school-text); background: var(--cal-school); }
 
 /* ── Year ── */
-.cal-year { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; align-content: start; }
+/* 226px is the narrowest month (7 days of 28px, gaps, padding): as many columns as fit, at most four. */
+.cal-year { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(226px, calc((100% - 36px) / 4))), 1fr)); gap: 12px; align-content: start; }
 .cal-mini { padding: 8px; border-radius: var(--cal-radius); border: 1px solid var(--border); background: var(--surface); }
 .cal-mini.current { border-color: var(--accent); }
 .cal-mini-title { display: block; width: 100%; border: 0; background: none; text-align: left; font-weight: 600; font-size: 16px; padding: 4px 4px 6px; text-transform: capitalize; }
@@ -217,8 +220,8 @@
 .cal-mini-day.holiday { color: var(--cal-holiday); font-weight: 700; }
 .cal-mini-day.busy::after { content: ''; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
 .cal-mini-day.selected { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.cal-mini-day.today { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
-.cal-mini-day.today.busy::after { background: #fff; }
+.cal-mini-day.today { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+.cal-mini-day.today.busy::after { background: var(--on-accent); }
 
 /* ── Week ── */
 .cal-week { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--cal-radius); background: var(--surface); overflow: hidden; }
@@ -230,7 +233,7 @@
 .cal-week-num { font-size: 20px; font-weight: 500; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
 .cal-week-day.holiday .cal-week-num { color: var(--cal-holiday); }
 .cal-week-day.selected .cal-week-num { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.cal-week-day.today .cal-week-num { background: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cal-week-day.today .cal-week-num { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent); }
 .cal-week-day.today {
   background: linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent) 14%, transparent)),
     linear-gradient(var(--day-fill), var(--day-fill)), linear-gradient(var(--day-school), var(--day-school));
@@ -249,7 +252,7 @@
 .cal-week-col { position: relative; border-left: 1px solid var(--border); cursor: copy; }
 .cal-week-col.weekend { background: color-mix(in srgb, var(--muted) 7%, transparent); }
 .cal-week-col.today { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent), inset -2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
-.cal-week-day.weekend .cal-week-wd, .cal-week-day.weekend .cal-week-num { color: var(--muted); }
+.cal-week-day.weekend:not(.today) .cal-week-wd, .cal-week-day.weekend:not(.today) .cal-week-num { color: var(--muted); }
 /* Past days stay readable as context but step back */
 .cal-week-day.past, .cal-week-col.past > * { opacity: 0.55; }
 .cal-week-col.past { background: color-mix(in srgb, var(--muted) 10%, transparent); }
@@ -275,7 +278,7 @@
   bottom: calc(env(safe-area-inset-bottom, 0px) + 26px);
   width: 68px; height: 68px;
   border-radius: 50%; border: 0;
-  background: var(--accent); color: #fff !important;
+  background: var(--accent); color: var(--on-accent) !important;
   display: inline-flex; align-items: center; justify-content: center;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
   z-index: 2;
@@ -498,11 +501,9 @@
   .cal-body-week .cal-agenda { display: none; }
   .cal-agenda { width: auto; max-height: 34%; }
   .cal-body-week ~ .cal-fab { display: inline-flex; }
-  .cal-year { grid-template-columns: repeat(3, 1fr); }
   .cal-title { font-size: 19px; }
 }
 @media (max-width: 600px) {
-  .cal-year { grid-template-columns: repeat(2, 1fr); }
   .cal-day-holiday, .cal-day-school { display: none; }
   .cal-chip { font-size: 11px; padding: 1px 3px; }
   .cal-row { grid-template-columns: 1fr; gap: 4px; }

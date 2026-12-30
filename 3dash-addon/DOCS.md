@@ -17,6 +17,10 @@ erreichbar.
 Updates: Home Assistant bietet ein Update an, sobald eine neue Add-on-Version veröffentlicht ist. Es lädt fertige Images
 (`ghcr.io/raza55/{arch}-addon-hometwin3d`) für AMD64 und ARM64.
 
+Das Add-on meldet Home Assistant jede Minute, ob seine Oberfläche noch antwortet. Mit dem Schalter **Watchdog** auf der Seite
+des Add-ons startet Home Assistant es dann von selbst neu, wenn es hängt. Fehler des Webservers, etwa ein voller Datenträger
+beim Veröffentlichen, stehen im Protokoll des Add-ons.
+
 ## Einrichtung
 
 Im Assistenten die HA-Adresse und einen langlebigen Zugriffstoken hinterlegen, ein eigenes GLB importieren und Entities
@@ -32,18 +36,22 @@ und die HA-Verbindung bleiben pro Browser; der HA-Token wird nie übertragen.
 
 - In den Add-on-Optionen `write_pin` setzen (4–64 Zeichen: A–Z, a–z, 0–9, `.`, `_`, `-`). Ohne PIN ist die gemeinsame Version
   nur lesbar. Empfohlen sind mindestens 6 Zeichen; kürzere PINs funktionieren weiter, das Add-on warnt dann im Log.
-- Prüfungen der PIN und Schreibversuche mit falscher PIN sind je Adresse auf etwa 10 pro Minute begrenzt (kurz bis zu 5
-  zusätzlich). Danach antwortet das Add-on mit 429, und die App meldet „Zu viele Versuche“. Hinter einem vorgeschalteten
-  Proxy teilen sich alle Geräte diese Grenze. Lesen ist nie begrenzt.
+- Prüfungen der PIN sind je Adresse auf etwa 10 pro Minute begrenzt (kurz bis zu 5 zusätzlich), Schreibzugriffe mit richtiger
+  oder falscher PIN zusammen auf etwa 60 (kurz bis zu 200 zusätzlich). Danach antwortet das Add-on mit 429, und die App meldet
+  „Zu viele Versuche“. Hinter einem vorgeschalteten Proxy teilen sich alle Geräte diese Grenzen. Lesen ist nie begrenzt.
 - Auf dem Gerät mit der fertigen Einrichtung: Einstellungen → System → *Gemeinsame Version (LAN)* → PIN eingeben, speichern,
   *Jetzt veröffentlichen*. Danach veröffentlicht dieser Browser Änderungen automatisch.
 - Neue Browser übernehmen die Version beim ersten Öffnen; im Assistenten ist dann nur noch die HA-Verbindung nötig.
 - Hat ein Gerät unveröffentlichte Änderungen, während ein anderes eine neuere Version veröffentlicht, wird nichts
   überschrieben. Die Einstellungsseite bietet dann *Jetzt veröffentlichen* (eigene Version gilt) oder *Neueste Version laden*
   (eigene Änderungen verwerfen).
-- Das Add-on hat keine HA-Anmeldung (kein Ingress): Jeder, der es erreicht, kann die gemeinsame Version lesen, auch
-  Entity-Zuordnungen und Standort. Die PIN schützt nur vor Änderungen. Einen vorgeschalteten Proxy daher nicht ungeschützt ins
-  Internet stellen (nur LAN/VPN oder Zugriffsschutz im Proxy).
+- Als Objekte nimmt das Add-on 3D Dateien (GLB, GLTF, OBJ, STL) und Bilder (JPG, PNG, WebP) an. Andere Dateien lehnt es ab und
+  liefert sie auch nicht aus.
+- Das Add-on hat keine HA-Anmeldung (kein Ingress): Jeder, der es erreicht, kann die gemeinsame Version lesen. Dazu gehören das
+  Modell der Wohnung mit allen Objekten, Räume und Entity-Zuordnungen, die eingetragenen Namen (Personen der Kalender, Name im
+  Vorspann) und der Standort mit seiner Bezeichnung (beim Veröffentlichen auf etwa 1 km gerundet). Termine, Fotos und
+  Verbrauchswerte gehören nicht dazu, sie brauchen eine HA-Anmeldung oder einen Schlüssel. Die PIN schützt nur vor Änderungen.
+  Einen vorgeschalteten Proxy daher nicht ungeschützt ins Internet stellen (nur LAN/VPN oder Zugriffsschutz im Proxy).
 
 Die Daten liegen im Konfigurationsordner des Add-ons: auf dem Host `addon_configs/<slug>/shared`, erreichbar über die
 Samba-Freigabe **addon_configs** und in HA-Backups enthalten.
@@ -184,3 +192,33 @@ Die Bridge verwendet ausschließlich das konfigurierte Album und Immich-Vorschau
 Bei leerem Album, fehlender Freigabe oder Netzwerkfehler bleibt das lokale Monatsbild als Ersatz. Bei nicht eingerichteter Verbindung oder ungültiger HA-Anmeldung endet die automatische Wiederholung; nach der Korrektur **Neu laden / nächstes Bild** wählen. In versteckten Browser-Tabs pausiert die Diashow. Videos werden übersprungen.
 
 Die Bridge verwendet `GET /albums/{id}`, `POST /search/random` mit festem `albumIds`-Filter und `GET /assets/{id}/thumbnail?size=preview` aus der [Immich-API](https://api.immich.app/). Die echte Albumfreigabe lässt sich erst mit dem privat eingetragenen Schlüssel prüfen.
+
+## Verbrauch aus dem KALO Bewohnerportal
+
+Rechnet dein Vermieter mit KALO ab, zeigt das Board Heizung und Warmwasser: den aktuellen Monat, den Vergleich mit dem Vorjahr
+und mit ähnlichen Haushalten sowie die letzten zwölf Monate. Das Panel öffnet sich über das Flammensymbol in der rechten
+Leiste, direkt neben der Energieansicht.
+
+1. Du brauchst einen Zugang zum Portal `https://meine.kalo.de` mit Benutzername und Passwort.
+2. Die Kennungen deiner Wohnung stehen in den Adressen, die das Portal abruft: im Browser anmelden, mit F12 die
+   Entwicklerwerkzeuge öffnen, **Netzwerk** wählen, nach `api.kalo.de` filtern und die Seite neu laden. Eine passende Adresse
+   sieht so aus:
+
+   ```text
+   https://api.kalo.de/…/residents/<BEWOHNER>/billing-units/<ABRECHNUNG>/residential-units/<WOHNEINHEIT>/occupancies/<NUTZUNG>/…
+   ```
+
+3. In der Konfiguration des Add-ons die optionalen Felder einblenden und setzen:
+   - `kalo_username` und `kalo_password`: die Anmeldung am Portal.
+   - `kalo_resident_id`: `<BEWOHNER>`, eine UUID.
+   - `kalo_billing_unit`: `<ABRECHNUNG>`, eine Nummer.
+   - `kalo_occupancy_id`: `<NUTZUNG>`, eine UUID.
+   - `kalo_residential_unit`: `<WOHNEINHEIT>`, eine Nummer. Ohne Angabe gilt 8.
+4. Speichern und das Add-on neu starten. Im Protokoll steht dann `KALO API: enabled`.
+
+KALO liefert neue Werte einmal im Monat. Das Add-on fragt höchstens alle sechs Stunden nach und wartet nach einem Fehler
+15 Minuten, bevor es sich wieder anmeldet. Benutzername, Passwort und Kennungen bleiben im Add-on, sind aber Teil deiner Backups
+von Home Assistant. Der Browser bekommt nur die Verbrauchswerte, und auch die nur mit einer gültigen HA-Anmeldung. Ein * am Wert
+heißt, dass KALO ihn geschätzt hat.
+
+Meldet das Panel, dass keine Daten abrufbar sind: Benutzername und Passwort direkt im Portal prüfen, dann die Kennungen.

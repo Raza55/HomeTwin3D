@@ -4,11 +4,16 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { AppConfig, HAState, ITConfig, ITDevice, ITAction } from '../types';
 import { useLatest, useMapMarkers } from './useMapMarkers';
-import { itStatus, itStatusLabel, itMetric, itActionAvailable, itCommand, validateIT } from '../services/itState';
+import { itStatus, itStatusLabel, itMetric, itActionAvailable, itCommand, itNeedsConfirmation, itPrimaryAction, validateIT } from '../services/itState';
 import { getActiveHAConnection } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import EntityPicker from './EntityPicker';
 import './ITMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
+
+/** The question can open right under the finger: the second tap of a double tap is not an answer. */
+const ANSWER_DELAY_MS=500;
 
 export default function ITMarkers({scene,config,states,connected,open,onOpen,onSave,onCommand}: {
   scene:Scene;config:AppConfig;states:Record<string,HAState>;connected:boolean;open:string|null;
@@ -16,11 +21,12 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
   onCommand?:(domain:string,service:string,entityId:string)=>Promise<unknown>;
 }) {
   useConfiguredEntityStates(config, o => Boolean(o.it));
+  const t=useTranslation();
   const refs=useRef<Record<string,HTMLButtonElement|null>>({});
   const pending=useRef(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const [draft,setDraft]=useState<ITConfig|null>(null);
-  const [confirmation,setConfirmation]=useState<{device:ITDevice;action:ITAction}|null>(null);
+  const [confirmation,setConfirmation]=useState<{device:ITDevice;action:ITAction;service:string;askedAt:number}|null>(null);
   const [now,setNow]=useState(Date.now());
   const objects=config.model?.floorplan?.objects.filter(o=>o.it)??[];
   const current=objects.find(o=>o.id===open);
@@ -35,12 +41,9 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
   useMapMarkers(scene,()=>objects.map(o=>{
     const center=new Vector3(o.position.x,o.position.y,o.position.z).scale(config.model?.scale??1);
     const device=o.it!.kind==='pc'&&o.it!.devices.length===1?o.it!.devices[0]:null;
-    // Long press on a PC: sleep when on, main switch on when off; no action while the state is unknown.
     const primaryAction=device?()=>{
-      const {states,connected,send}=latest.current,status=itStatus(device,states,connected);
-      const action=status==='on'?device.actions.find(a=>a.kind==='button'&&/schlaf|ruhe|hibern|sleep|standby/i.test(a.label))
-        :status==='off'?device.actions.find(a=>a.kind==='toggle'||a.kind==='wake'):undefined;
-      if(!action||!itActionAvailable(action,device,states,connected))return false;
+      const {states,connected,send}=latest.current,action=itPrimaryAction(device,states,connected);
+      if(!action)return false;
       void send(device,action);
       return true;
     }:undefined;
@@ -49,11 +52,16 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
   const send=async(device:ITDevice,action:ITAction,confirmed=false)=>{
     const command=itCommand(action,device,states,connected),ha=getActiveHAConnection();
     if(!command||pending.current||(!onCommand&&!ha?.isConnected))return;
-    if(!confirmed&&action.kind==='button'){setConfirmation({device,action});return;}
+    if(!confirmed&&itNeedsConfirmation(action,states)){setConfirmation({device,action,service:command.service,askedAt:performance.now()});return;}
     pending.current=true;setBusy(true);setError('');setConfirmation(null);
     try{if(onCommand)await onCommand(command.domain,command.service,command.entityId);else await ha!.callService(command.domain,command.service,command.entityId);}
-    catch(e){setError(e instanceof Error?e.message:'Befehl fehlgeschlagen.');}
+    catch(e){setError(commandErrorText(e,t));}
     finally{pending.current=false;setBusy(false);}
+  };
+  // The state may have changed since the question: a plug that went off meanwhile must not be switched on by it.
+  const runConfirmed=({device,action,service,askedAt}:NonNullable<typeof confirmation>)=>{
+    if(performance.now()-askedAt<ANSWER_DELAY_MS)return;
+    if(itCommand(action,device,states,connected)?.service===service)void send(device,action,true);else setConfirmation(null);
   };
   // Only the assignment form needs the full list; states is mutated in place, so no memo.
   const options=draft?Object.values(states).map(s=>({entity_id:s.entity_id,friendly_name:String(s.attributes.friendly_name??s.entity_id)})):[];
@@ -81,7 +89,7 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
         <div className="it-actions">{d.actions.filter(a=>a.entityId).map(a=><button key={a.id} disabled={busy||!itActionAvailable(a,d,states,connected)} className={a.kind==='toggle'?'it-power':''} aria-label={`${d.label}: ${a.label}`} aria-pressed={a.kind==='toggle'?states[a.entityId]?.state==='on':undefined} onClick={()=>void send(d,a)}>{a.kind==='toggle'&&<Power size={15}/>} {a.kind==='toggle'?`${a.label}: ${states[a.entityId]?.state==='on'?'Ausschalten':'Einschalten'}`:a.label}</button>)}</div>
       </article>;
     })}</div>}
-    {confirmation&&<div className="it-confirm" role="alert"><p>{confirmation.device.label}: {confirmation.action.kind==='button'?confirmation.action.label:'Ausschalten'}?</p><button disabled={busy} onClick={()=>void send(confirmation.device,confirmation.action,true)}>Bestätigen</button><button onClick={()=>setConfirmation(null)}>Abbrechen</button></div>}
+    {confirmation&&<div className="it-confirm" role="alert"><p>{confirmation.device.label}: {confirmation.action.label}{confirmation.action.kind==='button'?'':' ausschalten'}?</p><button disabled={busy} onClick={()=>runConfirmed(confirmation)}>Bestätigen</button><button onClick={()=>setConfirmation(null)}>Abbrechen</button></div>}
     {busy&&<p role="status">Befehl wird gesendet …</p>}{error&&<p role="alert">{error}</p>}
   </section></div>}</>;
 }

@@ -49,6 +49,7 @@ import {
 } from '../../babylon/BlindMeshFactory';
 import { deleteModelObjectAsset, getConfig, getModelBlob, getModelObjectBlob, updateConfig, uploadModelObject } from '../../services/configApi';
 import { getSetting, updateSettings } from '../../services/settingsStore';
+import { nearestAngle } from '../../services/cameraAngles';
 import { getEntityCache, setEntityCache } from '../../services/entityCache';
 import { getSharedPin, getSharedRevision, hasPendingSharedChanges, isSharedEnabled, joinedSharedInstallation, loadLatestShared, onSharedStatus, publishShared, type SharedStatus } from '../../services/sharedStore';
 import { ensureSharedModel } from '../../services/sharedStore';
@@ -409,6 +410,8 @@ export default function ConfigEditor() {
   const [toastAction, setToastAction] = useState<ToastAction | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [showTextures, setShowTextures] = useState(() => getSetting('render').showTextures);
+  // The graphics context is gone. The editor never reloads by itself, see ContextLossRecovery.ts.
+  const [graphicsLost, setGraphicsLost] = useState(false);
   // Visible model load state. The model load step may report progress as percent 0 to 100.
   const [modelLoadState, setModelLoadState] = useState<{ phase: 'loading' | 'ready' | 'error'; percent?: number; message?: string }>({ phase: 'loading' });
 
@@ -2138,7 +2141,8 @@ export default function ConfigEditor() {
     };
 
     const targetRadius = computeIdealRadius();
-    const targetAlpha = Tools.ToRadians(270);
+    // The camera adds up full turns; home is then the nearest of them.
+    const targetAlpha = nearestAngle(Tools.ToRadians(270), camera.alpha);
     const targetBeta = Tools.ToRadians(0.5);
     const targetPos = homeTarget.clone();
 
@@ -2177,7 +2181,10 @@ export default function ConfigEditor() {
     if (!canvas) return;
 
     let disposed = false;
-    const ctx = createScene(canvas);
+    const ctx = createScene(canvas, {
+      onGraphicsLost: () => setGraphicsLost(true),
+      onGraphicsRestored: () => setGraphicsLost(false),
+    });
     sceneCtxRef.current = ctx;
 
     async function init() {
@@ -5296,16 +5303,16 @@ export default function ConfigEditor() {
               : t('editor.modelLoading')}
           </div>
         )}
-        {modelLoadState.phase === 'error' && (
+        {(graphicsLost || modelLoadState.phase === 'error') && (
           <div className="editor-load-state error" role="alert">
-            <div>{t('editor.modelLoadFailed')}</div>
-            {modelLoadState.message && <div className="editor-load-state-detail">{modelLoadState.message}</div>}
+            <div>{t(graphicsLost ? 'editor.graphicsLost' : 'editor.modelLoadFailed')}</div>
+            {!graphicsLost && modelLoadState.message && <div className="editor-load-state-detail">{modelLoadState.message}</div>}
             <div className="editor-load-state-actions">
               <button type="button" className="btn btn-ghost" onClick={() => navigate('/')}>
                 {t('editor.backToBoard')}
               </button>
               <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
-                {t('editor.retry')}
+                {t(graphicsLost ? 'app.graphics.reload' : 'editor.retry')}
               </button>
             </div>
           </div>

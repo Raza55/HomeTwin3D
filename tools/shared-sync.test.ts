@@ -7,13 +7,22 @@ import path from 'node:path';
 // @ts-expect-error plain JS module
 import { createSharedStoreMiddleware } from './shared-store-middleware.mjs';
 
-type Browser = { values: Map<string, string>; assets: Map<string, Blob> };
-const browser = (): Browser => ({ values: new Map(), assets: new Map() });
+type Browser = { values: Map<string, string>; assets: Map<string, Blob>; databases: Set<string> };
+const browser = (): Browser => ({ values: new Map(), assets: new Map(), databases: new Set() });
 function use(b: Browser) {
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: (key: string) => b.values.get(key) ?? null,
     setItem: (key: string, value: string) => { b.values.set(key, String(value)); },
     removeItem: (key: string) => { b.values.delete(key); },
+    key: (index: number) => [...b.values.keys()][index] ?? null,
+    get length() { return b.values.size; },
+  } });
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+    deleteDatabase(name: string) {
+      const request: { onsuccess?: () => void } = {};
+      queueMicrotask(() => { b.databases.delete(name); request.onsuccess?.(); });
+      return request;
+    },
   } });
   (globalThis as { __hometwinAssets?: Map<string, Blob> }).__hometwinAssets = b.assets;
 }
@@ -407,4 +416,74 @@ test('a reset with PIN never publishes the emptied configuration', async () => {
     assert.equal(shared.getSharedPin(), '');
     assert.equal(shared.hasPendingSharedChanges(), false);
   } finally { server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('the shared state never gets the exact home position, and an older exact one causes no publish', async () => {
+  const shared = await import('../src/services/sharedStore');
+  const configApi = await import('../src/services/configApi');
+  const { SYSTEM_LOCATION } = await import('../src/constants/location');
+  const exact = { latitude: 1 / 8.1, longitude: -1 / 1.3 }, coarse = { latitude: 0.12, longitude: -0.77 };
+  const originalFetch = globalThis.fetch;
+  let state: Record<string, any> = { format: 1, revision: 4, updatedAt: 'test', config: { ...fixtureConfig('Before'), location: { ...exact, northOffset: 5 } }, model: null, objects: [], installation: { location: { label: 'Example', ...exact } } };
+  let puts = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method === 'PUT') { puts++; state = JSON.parse(init.body as string); return new Response(null, { status: 204 }); }
+    return Response.json(state);
+  };
+  try {
+    const writer = browser(); use(writer);
+    writer.values.set('config', JSON.stringify(fixtureConfig('Before')));
+    writer.values.set('shared:pin', JSON.stringify('pin'));
+    assert.equal((await shared.syncFromShared()).kind, 'updated');
+    assert.deepEqual(await shared.startSharedInstallation(), { kind: 'current', revision: 4 });
+    await new Promise(resolve => setTimeout(resolve, 1700));
+    assert.equal(shared.hasPendingSharedChanges(), false, 'a rounded copy is not an unsaved change');
+    assert.equal(puts, 0);
+    assert.deepEqual(configApi.getConfig().location, { ...coarse, northOffset: 5 });
+    assert.equal(SYSTEM_LOCATION.latitude, exact.latitude, 'this browser still calculates with what it received');
+
+    configApi.updateConfig({ rooms: [{ id: 'room', label: 'After' }] });
+    assert.deepEqual(await shared.publishShared(), { kind: 'published', revision: 5 });
+    assert.deepEqual(state.config.location, { ...coarse, northOffset: 5 });
+    assert.deepEqual(state.installation, { location: { label: 'Example', ...coarse } });
+    assert.doesNotMatch(JSON.stringify(state), /\d\.\d{4}/);
+    assert.deepEqual(await shared.syncFromShared(), { kind: 'current', revision: 5 });
+    await new Promise(resolve => setTimeout(resolve, 1700));
+    assert.equal(puts, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a reset forgets everything about the home, the token first, and reports what stays', async () => {
+  const configApi = await import('../src/services/configApi');
+  const settings = await import('../src/services/settingsStore');
+  const installation = await import('../src/services/installationConfig');
+  const a = browser(); use(a);
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: () => null, setItem: (key: string, value: string) => { a.values.set('session:' + key, value); } } });
+  const personal = ['calendar.learned', 'calendar.prefs', 'calendar.demoEvents', 'calendar.schoolHolidays.XX', 'shopping.items.local', 'shopping.history.local', 'shopping.selected', 'shopping.categories.local', 'shopping.pictures',
+    'home.startPage', 'hometwin:appliance-program-use:sensor.power', 'hometwin:appliance-program-starts:sensor.power', 'hometwin:rejectedLogin', 'demoLightStates', 'shared:pin', 'shared:revision', 'shared:objectRevisions'];
+  for (const key of personal) a.values.set(key, '"private"');
+  a.values.set('hometwin:energyLayers', '{}'); a.values.set('foreign', 'other app');
+  a.values.set('config', JSON.stringify({ ...fixtureConfig('Private'), model: { scale: 1, importedObjects: [{ id: 'chair', format: 'glb' }] } }));
+  settings.updateSettings('connection', { haSettings: { url: 'ha.invalid', port: 8123, token: 'test-only' } });
+  settings.updateSettings('misc', { language: 'en-GB' });
+  installation.storeInstallation({ calendarStudent: 'Example', location: { label: 'Example', latitude: 0.5, longitude: 0.5 } });
+  a.assets.set('model', new Blob(['MODEL'])); a.assets.set('object:chair', new Blob(['CHAIR']));
+  a.databases.add('hometwin-calendar-pictures');
+
+  // The model cannot be deleted: the caller hears about it, the token is gone all the same.
+  const { delete: remove } = a.assets;
+  a.assets.delete = () => { throw new Error('storage failure'); };
+  await assert.rejects(configApi.resetConfig(), /storage failure/);
+  assert.equal(settings.getSetting('connection').haSettings.token, '');
+  assert.doesNotMatch([...a.values.values()].join(), /test-only|private/);
+  assert.equal(a.databases.size, 0, 'one failure does not stop the other deletions');
+
+  // Confirming again finishes, including the imported object.
+  a.assets.delete = remove;
+  await configApi.resetConfig();
+  assert.equal(a.assets.size, 0);
+  assert.deepEqual([...a.values.keys()].sort(), ['foreign', 'hometwin:energyLayers', 'session:haEntityCache', 'settings']);
+  assert.equal(settings.getSetting('misc').language, 'en-GB');
+  assert.equal(a.values.get('session:haEntityCache'), '[]');
+  assert.deepEqual(installation.installation, {}, 'the values in memory are gone, too');
 });

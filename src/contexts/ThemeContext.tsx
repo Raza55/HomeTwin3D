@@ -6,6 +6,7 @@ import { SYSTEM_LOCATION } from '../constants/location';
 import { isTabletClass } from '../babylon/DeviceClass';
 import { applyKioskMode, watchDisplayMode } from '../services/kioskMode';
 import { applyUiScale, watchUiScale } from '../services/uiScale';
+import { onAccent } from '../utils/onAccent';
 
 type ThemeMode = 'dark' | 'light' | 'auto' | 'system';
 type ResolvedTheme = 'dark' | 'light';
@@ -107,6 +108,7 @@ function applyAppearance(resolved: ResolvedTheme) {
   root.setProperty('--accent', accent);
   const accentDim = resolved === 'dark' ? darkenHex(accent, 0.7) : lightenHex(accent, 0.85);
   root.setProperty('--accent-dim', accentDim);
+  root.setProperty('--on-accent', onAccent(accent));
 
   // Status colour is fixed (it also marks success states); older stored choices are ignored.
   root.setProperty('--green', d.green);

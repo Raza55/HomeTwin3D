@@ -11,6 +11,7 @@ import type { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.j
 import type { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
+import { releasePickCache } from '../../babylon/PickCache';
 import { setSunDateOverride, updateSunPosition } from '../../babylon/SunController';
 import type { WeatherData } from '../weatherApi';
 import { DayDemoEngine, type DayDemoHooks, type DayDemoSnapshot } from './engine';
@@ -318,6 +319,8 @@ export class DayDemoController {
     for (const light of this.deps.scene.lights) if (light !== this.deps.sun) light.getShadowGenerator()?.getShadowMap()?.resetRefreshCounter();
     this.disposeFns.forEach(fn => fn());
     this.instrumentation.dispose();
+    // The camera shots cast many rays through the model.
+    releasePickCache(this.deps.scene);
     this.engine.pause();
     setSunDateOverride(null);
     const camera = this.deps.scene.activeCamera;

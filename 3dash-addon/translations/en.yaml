@@ -1,0 +1,43 @@
+# Texts of the add-on options in Home Assistant (keys as in config.yaml).
+configuration:
+  write_pin:
+    name: "Write PIN"
+    description: "Only browsers with this PIN change the shared version. 4 to 64 characters: letters A to Z, digits, dot, underscore, minus. Better at least 6. Without a PIN the shared version is read only."
+  calendar_api_token:
+    name: "Calendar API: key"
+    description: "Turns the calendar API on, at least 16 characters. The key can read and write every calendar, so treat it like a password."
+  calendar_feed_token:
+    name: "Calendar subscription: key"
+    description: "Turns the subscription for Google, Apple and Outlook on (read only), at least 16 characters. Anyone who knows the link with the key sees the events."
+  calendar_api_default:
+    name: "Calendar API: default calendar"
+    description: "Calendar for requests that name none, for example calendar.family. Empty: the first one that can be written to."
+  immich_url:
+    name: "Immich: address"
+    description: "For example https://photos.example.com, with or without /api."
+  immich_api_key:
+    name: "Immich: API key"
+    description: "Key with the permissions album.read, asset.read and asset.view. It stays in the add-on."
+  immich_album_id:
+    name: "Immich: album"
+    description: "The UUID in the address of the album (/albums/<UUID>), not its title and no share link."
+  kalo_username:
+    name: "KALO: user name"
+    description: "Login of the KALO resident portal (meine.kalo.de)."
+  kalo_password:
+    name: "KALO: password"
+    description: "Password of the resident portal. It stays in the add-on."
+  kalo_resident_id:
+    name: "KALO: resident"
+    description: "UUID after /residents/ in the addresses of api.kalo.de. The documentation describes where to find them."
+  kalo_billing_unit:
+    name: "KALO: billing unit"
+    description: "Number after /billing-units/."
+  kalo_occupancy_id:
+    name: "KALO: occupancy"
+    description: "UUID after /occupancies/."
+  kalo_residential_unit:
+    name: "KALO: residential unit"
+    description: "Number after /residential-units/. Empty: 8."
+network:
+  8099/tcp: "Web interface. If the port is already taken on the host, enter a free one, for example 8199."

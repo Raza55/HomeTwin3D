@@ -87,13 +87,29 @@ html[data-ui-compact] .settings-slider input { min-width: 0; }
   html .cluster-tabs button,
   html .cluster-members button,
   html .cluster-presets button,
+  html .fan-power button,
+  html .echo-actions button,
+  html .echo-mute,
+  html .door-popup .door-reassign,
+  html .light-quick-power,
+  html .hue-sync-actions button,
+  html .hue-sync-presets button,
+  html .hue-sync-scenes select,
+  html .it-actions button,
+  html .it-confirm button,
   html .scene-chip,
   html .energy-periods button {
     min-height: 44px;
   }
   html .energy-periods { grid-auto-rows: 44px; }
-  html .light-quick-colors button { width: 36px; height: 36px; flex-shrink: 0; }
-  html .light-quick-colors input { height: 36px; }
+  /* 'An' and 'Aus' stand next to each other. */
+  html .echo-actions button { min-width: 52px; flex: 1 1 auto; }
+  html .appliance-popup summary { line-height: 44px; }
+  html .walkthrough-buttons { flex-wrap: wrap; gap: 4px; }
+  html .walkthrough-buttons button { min-width: 44px; min-height: 44px; }
+  /* Six fit into one row from scale 1.3 on, narrower popups get a second row. */
+  html .light-quick-colors { display: grid; grid-template-columns: repeat(auto-fit, 44px); gap: 5px; }
+  html .light-quick-colors button, html .light-quick-colors input { width: 44px; height: 44px; }
 
   /* Light dialog: a taller hit area around the thin track and a larger thumb. */
   html .light-modal .modal-slider {

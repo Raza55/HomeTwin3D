@@ -10,7 +10,8 @@
 .mobile-home h1 span { color:#58baa5; }
 .mobile-home-connection { display:flex; align-items:center; gap:9px; font-size:12px; margin-bottom:20px; min-height:44px; }
 .mobile-home-connection > svg { flex-shrink:0; opacity:.7; }
-.mobile-home button { min-width:44px; min-height:44px; background:color-mix(in srgb, currentColor 6%, transparent); color:inherit; border:1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius:12px; font:inherit; cursor:pointer; }
+/* Only the page's own controls: the calendar and the warnings are inside .mobile-home, too, and have their own look. */
+.mobile-home-shell button, .mobile-home-unconfigured button { min-width:44px; min-height:44px; background:color-mix(in srgb, currentColor 6%, transparent); color:inherit; border:1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius:12px; font:inherit; cursor:pointer; }
 .mobile-home-connection button { margin-left:auto; display:grid; place-items:center; }
 .mobile-home-setup { font-size:14px; line-height:1.6; padding:14px; background:color-mix(in srgb, #55bba3 8%, transparent); border-radius:14px; }
 .mobile-home a { color:inherit; }
@@ -24,7 +25,7 @@
 .mobile-tile strong { font-size:17px; overflow-wrap:anywhere; }
 .mobile-tile > span { font-size:12px; line-height:1.5; }
 .mobile-tile small { font-size:10px; opacity:.6; line-height:1.5; margin-top:auto; }
-.mobile-home :focus-visible { outline:3px solid #55bba3; outline-offset:4px; }
+.mobile-home-shell :focus-visible, .mobile-home-unconfigured :focus-visible { outline:3px solid #55bba3; outline-offset:4px; }
 .mobile-home-summary { margin-top:28px; border:1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius:20px; padding:18px; }
 .mobile-home-summary h2 { font-size:16px; margin:0 0 18px; }
 .mobile-home-summary > div { display:flex; align-items:center; gap:10px; font-size:13px; padding:10px 0; }

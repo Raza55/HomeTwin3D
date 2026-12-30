@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ApplianceConfig, HAState } from '../types';
 import { getActiveHAConnection } from '../services/haWebSocket';
+import { registryList } from '../services/haRegistry';
 import { applianceControlOffline, countProgramStarts, mergeProgramStarts, programLabel, programOptions, programStartsFromHistory, rankPrograms, readProgramUsage, recordProgramStart, resolveApplianceControls, type ApplianceRegistryEntry } from '../services/applianceControls';
 import { applianceRunning } from '../babylon/ApplianceAnimation';
 import { fetchHistory } from '../services/haHistoryApi';
@@ -24,8 +25,9 @@ export default function ApplianceControls({ appliance, entityId, states, connect
   useEffect(() => {
     let cancelled = false;
     setRegistry([]);
-    if (connected) void getActiveHAConnection()?.request({ type: 'config/entity_registry/list' }).then(result => {
-      if (!cancelled && Array.isArray(result)) setRegistry(result);
+    const connection = getActiveHAConnection();
+    if (connected && connection) void registryList<ApplianceRegistryEntry>(connection, 'entity').then(entries => {
+      if (!cancelled) setRegistry(entries);
     }).catch(() => { if (!cancelled) setFeedback('Automatische Zuordnung nicht verfügbar. Bitte über den Stift zuordnen.'); });
     return () => { cancelled = true; };
   }, [connected, entityId]);

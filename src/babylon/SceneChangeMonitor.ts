@@ -74,6 +74,8 @@ export class SceneChangeMonitor {
   private flatLights: Light[] = [];
   /** What the last check() found changed first (diagnostics for the perf overlay). */
   lastReason = '';
+  /** The last check() found nothing but weather in motion: rain, snow, wind in the trees, drifting clouds. */
+  ambientOnly = false;
 
   constructor(private scene: Scene) {}
 
@@ -98,10 +100,15 @@ export class SceneChangeMonitor {
   /** True when anything visible differs from the previous call. Call after a render. */
   check(): boolean {
     const scene = this.scene;
-    let changed = false;
+    let changed = false, ambientOnly = true;
     this.stamp++;
     this.lastReason = '';
-    const note = (reason: string) => { if (!this.lastReason) this.lastReason = reason; changed = true; };
+    // Rain is found first; any other cause is the more useful answer.
+    const note = (reason: string, ambient = false) => {
+      if (!this.lastReason || (ambientOnly && !ambient)) this.lastReason = reason;
+      changed = true;
+      if (!ambient) ambientOnly = false;
+    };
 
     const version = getDynamicTextureVersion();
     if (version !== this.dynamicVersion) { this.dynamicVersion = version; note('texture'); }
@@ -111,9 +118,9 @@ export class SceneChangeMonitor {
     if (this.lightsChanged(scene.lights)) note('lights');
 
     // Running particle systems (rain, snow) and skeletal/morph animations change every frame.
-    if (scene.particleSystems.some(system => system.isStarted() && system.getActiveCount() > 0)) note('particles');
-    // Wind-swayed trees and lightning animate in shaders and light intensity only.
-    if (scene.metadata?.weatherAnimating) note('weather');
+    if (scene.particleSystems.some(system => system.isStarted() && system.getActiveCount() > 0)) note('particles', true);
+    // Wind-swayed trees and lightning animate in shaders and light intensity only. A flash is too short for a low frame rate.
+    if (scene.metadata?.weatherAnimating) note('weather', !scene.metadata.lightning);
     // Energy view: flow lines move while power flows.
     if (scene.metadata?.energyAnimating) note('energy');
     // Optional wildlife: only while a visible cat or bird moves.
@@ -139,11 +146,12 @@ export class SceneChangeMonitor {
         continue;
       }
       if (state.visible !== visible || state.material !== material) { state.visible = visible; state.material = material; note(`visibility ${mesh.name}`); }
-      for (let k = 0; k < 16; k++) if (matrix[k] !== state.matrix[k]) { state.matrix.set(matrix); note(`moved ${mesh.name}`); break; }
+      for (let k = 0; k < 16; k++) if (matrix[k] !== state.matrix[k]) { state.matrix.set(matrix); note(`moved ${mesh.name}`, !!mesh.metadata?.ambientMotion); break; }
       // Thin instances can move without a matrix change; meshes that report their own motion are exempt.
       if ((mesh as AbstractMesh & { hasThinInstances?: boolean }).hasThinInstances && !mesh.metadata?.reportsOwnMotion) note(`instances ${mesh.name}`);
     }
     this.lastActive.length = active.length;
+    this.ambientOnly = changed && ambientOnly;
     if (this.meshes.size > active.length * 4 + 256) {
       const current = new Set(this.lastActive);
       for (const mesh of this.meshes.keys()) if (!current.has(mesh)) this.meshes.delete(mesh);

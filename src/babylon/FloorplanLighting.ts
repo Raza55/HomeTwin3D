@@ -14,7 +14,7 @@ import type { FloorplanEmitter, HAState, LightConfig } from '../types';
 import { kelvinToRGB } from '../utils/color';
 import { getRenderBatchSet } from './RenderBatch';
 import { createLampHalo, updateLampHalo } from './LampHalo';
-import { limitShadowCastersToRange, requestShadowRefresh } from './ShadowRange';
+import { limitShadowCastersToRange, redShadowMaps, requestShadowRefresh } from './ShadowRange';
 import { isTabletClass } from './DeviceClass';
 
 export interface FloorplanLightRig {
@@ -92,7 +92,7 @@ export function configureFloorplanShadows(rig: FloorplanLightRig, casters: Abstr
   for (const light of rig.lights) {
     if (rig.clustered?.has(light)) continue;
     // Each spot uses one face; point emitters need six. Bound memory per source.
-    const shadow = new ShadowGenerator(Math.max(256, Math.min(resolution || 256, 512)), light);
+    const shadow = new ShadowGenerator(Math.max(256, Math.min(resolution || 256, 512)), light, undefined, undefined, redShadowMaps(light.getEngine()));
     shadow.usePercentageCloserFiltering = true;
     shadow.filteringQuality = quality;
     shadow.bias = .0005;

@@ -1,25 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
-import { HAConnection } from '../../services/haWebSocket';
+import { HAConnection, getActiveHAConnection, type HALike } from '../../services/haWebSocket';
 import { getSetting } from '../../services/settingsStore';
-import { LOCAL_LIST, ShoppingChanges, addShoppingItem, itemKey, learnPurchase, parseShoppingInput, pollShopping, readItems, readPurchases, readStored, removeCompletedShoppingItems, removeShoppingItems, withStatus, type ShoppingItem, type ShoppingList, type ShoppingListCache } from '../../services/shopping';
+import { LOCAL_LIST, POLL_MS, ShoppingChanges, addShoppingItem, itemKey, learnPurchase, parseShoppingInput, pollDue, pollShopping, readItems, readPurchases, readStored, removeCompletedShoppingItems, removeShoppingItems, watchShoppingList, withStatus, type ShoppingItem, type ShoppingList, type ShoppingListCache } from '../../services/shopping';
 
-export function useShopping(demo: boolean, de: boolean) {
+/** How often the overlay looks whether the connection of the board is still the same and open. */
+const FOLLOW_MS = 1000;
+
+/** `shared`: opened above the board, which owns the connection. Otherwise the page opens its own. */
+export function useShopping(demo: boolean, de: boolean, shared = false) {
   const [list, setList] = useState(() => { const v = readStored<unknown>('shopping.selected', LOCAL_LIST); return typeof v === 'string' ? v : LOCAL_LIST; });
   const [lists, setLists] = useState<ShoppingList[]>([]);
   const [connected, setConnected] = useState(false);
   const [items, setItems] = useState<ShoppingItem[]>([]);
   const [history, setHistory] = useState(() => readPurchases('shopping.history.' + list));
   const [error, setError] = useState('');
+  /** The last load failed. Apart from `error`: the next good load ends this, but not a message about an unconfirmed change. */
+  const [unreachable, setUnreachable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [tick, setTick] = useState(0);
-  const conn = useRef<HAConnection | null>(null);
+  const conn = useRef<HALike | null>(null);
   const locked = useRef(false);
   const epoch = useRef(0);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const changes = useRef(new ShoppingChanges());
-  /** A poll found a check-off in flight and left the items alone; load again once it settles. */
+  /** A load met a check-off in flight, or a change was announced during either: load again once they settle. */
   const skipped = useRef(false);
+  /** Generation of the running load, 0 for none. */
+  const loading = useRef(0);
+  /** Home Assistant announces changes of the selected list. */
+  const announced = useRef(false);
+  /** performance.now() of the last good load. */
+  const loadedAt = useRef(0);
   const listCache = useRef<ShoppingListCache>({ lists: null });
   const listRef = useRef(list);
   listRef.current = list;
@@ -37,6 +49,21 @@ export function useShopping(demo: boolean, de: boolean) {
   useEffect(() => {
     const settings = getSetting('connection');
     if (demo || settings.mode === 'demo' || !settings.haSettings.url || !settings.haSettings.token) return;
+    if (shared) {
+      let up = false;
+      const follow = () => {
+        const next = getActiveHAConnection();
+        // A replaced connection counts as lost for one round, so that the subscription starts again on the new one.
+        const open = !!next?.isConnected && (!conn.current || next === conn.current);
+        conn.current = next;
+        if (open && !up) { listCache.current.lists = null; setTick(n => n + 1); }
+        up = open;
+        setConnected(open);
+      };
+      follow();
+      const timer = setInterval(follow, FOLLOW_MS);
+      return () => { clearInterval(timer); conn.current = null; };
+    }
     let alive = true;
     const connection = new HAConnection(settings.haSettings, { onStatusChanged: status => {
       if (!alive) return;
@@ -50,7 +77,7 @@ export function useShopping(demo: boolean, de: boolean) {
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('online', online);
     return () => { alive = false; conn.current = null; document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', online); connection.dispose(); };
-  }, [demo]);
+  }, [demo, shared]);
 
   // Saved copy of the selected list; polls and changes below must not reset it.
   useEffect(() => {
@@ -60,11 +87,11 @@ export function useShopping(demo: boolean, de: boolean) {
 
   useEffect(() => {
     const generation = ++epoch.current;
-    let running = false;
     const load = async () => {
       const c = conn.current;
-      if (!c?.isConnected || running || locked.current) return;
-      running = true;
+      if (!c?.isConnected || loading.current === generation || locked.current) return;
+      loading.current = generation;
+      skipped.current = false;
       const stamp = changes.current.stamp();
       try {
         const result = await pollShopping(c, list, listCache.current);
@@ -75,26 +102,43 @@ export function useShopping(demo: boolean, de: boolean) {
           const next = result.items;
           if (epoch.current !== generation || locked.current) return;
           if (!changes.current.accepts(stamp)) { skipped.current = true; return; }
-          setItems(next); setLoaded(true);
+          setItems(next); setLoaded(true); setUnreachable(false);
+          loadedAt.current = performance.now();
           try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* online list still works */ }
         }
       } catch {
-        if (epoch.current === generation && !local) { setLoaded(false); setError(de ? 'Liste nicht erreichbar. Gespeicherter Stand – bitte aktualisieren.' : 'List unavailable. Showing saved items — please refresh.'); }
-      } finally { running = false; }
+        if (epoch.current === generation && !local) { setLoaded(false); setUnreachable(true); }
+      } finally {
+        if (loading.current === generation) loading.current = 0;
+        if (epoch.current === generation && skipped.current && !changes.current.pending.size) { skipped.current = false; setTick(n => n + 1); }
+      }
     };
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 15000);
+    const timer = setInterval(() => { if (!document.hidden && pollDue(announced.current, performance.now() - loadedAt.current)) void load(); }, POLL_MS);
     const focus = () => { if (local) setItems(readItems(cacheKey)); else void load(); };
     window.addEventListener('focus', focus); window.addEventListener('storage', focus); document.addEventListener('visibilitychange', focus);
     return () => { ++epoch.current; clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('storage', focus); document.removeEventListener('visibilitychange', focus); };
-  }, [list, tick, connected, local, cacheKey, de]);
+  }, [list, tick, connected, local, cacheKey]);
+
+  // Changes made elsewhere show at once. Only while the list loads: after an outage this subscribes
+  // again, and until then the poll above keeps its short rhythm.
+  useEffect(() => {
+    const c = conn.current;
+    if (!c || !connected || !loaded || local) return;
+    const stop = watchShoppingList(c, list, () => {
+      announced.current = true;
+      if (loading.current || changes.current.pending.size) skipped.current = true;
+      else setTick(n => n + 1);
+    });
+    return () => { announced.current = false; stop(); };
+  }, [list, local, connected, loaded]);
 
   function select(id: string) {
     if (locked.current) return;
-    ++epoch.current; setLoaded(false); setItems([]); setError(''); setList(id);
+    ++epoch.current; setLoaded(false); setItems([]); setError(''); setUnreachable(false); setList(id);
     try { localStorage.setItem('shopping.selected', JSON.stringify(id)); } catch { /* selection is usable for this visit */ }
   }
-  async function mutate(action: (c: HAConnection | null, current: ShoppingItem[]) => Promise<ShoppingItem[] | null>): Promise<boolean> {
+  async function mutate(action: (c: HALike | null, current: ShoppingItem[]) => Promise<ShoppingItem[] | null>): Promise<boolean> {
     if (locked.current) return false;
     locked.current = true; setBusy(true); setError(''); ++epoch.current;
     try {
@@ -193,5 +237,7 @@ export function useShopping(demo: boolean, de: boolean) {
       return null;
     });
   }
-  return { list, lists, items, history, local, connected, loaded, busy, pending, error, canAdd, canUpdate, canDelete, select, add, toggle, remove, removeCompleted, refresh };
+  const problem = error || (unreachable && !local
+    ? de ? 'Liste nicht erreichbar. Du siehst den gespeicherten Stand.' : 'List unavailable. Showing saved items.' : '');
+  return { list, lists, items, history, local, connected, loaded, busy, pending, error: problem, canAdd, canUpdate, canDelete, select, add, toggle, remove, removeCompleted, refresh };
 }

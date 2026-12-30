@@ -9,6 +9,8 @@ import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { echoState, type EchoService } from '../services/echoState';
 import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import './EchoMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -18,6 +20,7 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
   onCommand?: (entityId: string, service: string, data?: Record<string, unknown>) => Promise<unknown>;
 }) {
   useConfiguredEntityStates(config, o => Boolean(o.echo));
+  const t = useTranslation();
   const refs = useRef<Record<string, HTMLElement | null>>({});
   const panel = useRef<HTMLElement>(null);
   const pending = useRef(false);
@@ -67,7 +70,7 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
     try {
       if (onCommand) await onCommand(current.entityId, service, data);
       else await ha!.callService('media_player', service, current.entityId, data);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Echo konnte nicht gesteuert werden.'); }
+    } catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); setDraft(null); }
   };
   return <>{objects.map(o => {

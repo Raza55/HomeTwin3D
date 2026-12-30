@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, MicOff, Sparkles, Trash2, X } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { addDays, hhmm, minutesOfDay, parseYmd, startOfDay, ymd } from '../../services/calendar/dates';
+import { addDays, hhmm, minutesOfDay, movedEnd, parseYmd, startOfDay, ymd } from '../../services/calendar/dates';
 import type { CalEvent, CalendarBackend, CalendarInfo, EventDraft, RecurrenceScope } from '../../services/calendar/haCalendar';
 import { rememberSample, suggest, type Profile, type Suggestion } from '../../services/calendar/learning';
 import { EVENT_KINDS, assessmentTitle, assessmentSubject, eventKind, hasGrade, kindFromTitle } from '../../services/calendar/eventKinds';
 import { gradeTone, pointsToGrade, readMeta, writeMeta } from '../../services/calendar/eventMeta';
 import { lessonTitle } from '../../services/calendar/timetable';
+import { commandErrorText } from '../../services/commandError';
 import { installation } from '../../services/installationConfig';
+import { holdReload } from '../../services/reloadGuard';
 import { readRepeat, repeatRule, type Repeat } from '../../services/calendar/recurrence';
 import EventIcon, { KIND_ICONS } from './EventIcon';
 import { hasSchedule, parseQuickText, type QuickParse } from '../../services/calendar/quickParse';
+import { useModalDialog } from '../useModalDialog';
 
 export interface EditorRequest {
   date: Date;
@@ -56,6 +59,9 @@ const Speech: SpeechCtor | undefined = typeof window !== 'undefined'
 
 export default function EventEditor({ request, backend, calendars, defaultCalendar, calendarColor, profiles, lessons, persons: knownPersons, defaultPersons, personColor, onClose, onSaved }: Props) {
   const { language, t } = useLanguage();
+  const form = useRef<HTMLFormElement>(null);
+  // Escape asks before it throws something away (see escapeRef)
+  useModalDialog(form, true, onClose, { escape: false });
   const existing = request.event;
   const readOnly = !!request.readOnly;
   const initialStart = existing && !existing.allDay ? minutesOfDay(existing.start)
@@ -122,6 +128,8 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
     grade ?? null, isUl ? [student] : [...persons].sort(), isUl ? false : timetable, symbol ?? '', subject, newPerson?.trim() ?? '']);
   const initialSnapshot = useRef(snapshot);
   const dirty = !readOnly && snapshot !== initialSnapshot.current;
+  // A new app version must not reload the page under a half entered event.
+  useEffect(() => dirty ? holdReload() : undefined, [dirty]);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const discardBar = useRef<HTMLDivElement>(null);
   // On phones the question sits below the fold of the scrolling dialog
@@ -164,15 +172,20 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
     setScheduleTouched(true);
   };
 
+  /** Date and time recognised in the title, as long as nothing was set by hand. */
+  const pendingPhrase = !isUl && !scheduleTouched && hasSchedule(parsed) ? parsed : null;
+
   const applySuggestion = (s: Suggestion) => {
-    setTitle(s.title);
     setTitleFocused(false);
     if (!scheduleTouched) {
       setAllDay(s.allDay);
       if (s.startMinutes !== undefined) setStartMin(s.startMinutes);
       if (!s.allDay) setDuration(s.durationMinutes);
-      else setEndDate(ymd(addDays(parseYmd(date), Math.max(1, Math.round(s.durationMinutes / 1440)) - 1)));
+      // What was typed ("Zahnarzt 25.1. 15 Uhr") wins over the habit of earlier appointments
+      if (pendingPhrase) applyParsed(pendingPhrase);
+      if (s.allDay) setEndDate(ymd(addDays(parseYmd(pendingPhrase?.date ?? date), Math.max(1, Math.round(s.durationMinutes / 1440)) - 1)));
     }
+    setTitle(s.title);
     if (s.calendar && calendars.some(c => c.entityId === s.calendar)) setCalendar(s.calendar);
     if (s.location && !location) { setLocation(s.location); setMore(true); }
   };
@@ -211,7 +224,7 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
   const buildDraft = (points: number | undefined): EventDraft | null => {
     let p: QuickParse | null = null;
     // "Zahnarzt morgen 15 Uhr" + save: the phrase decides unless date/time were set by hand
-    if (!isUl && !scheduleTouched && hasSchedule(parsed)) p = parsed;
+    if (pendingPhrase) p = pendingPhrase;
     if (isUl && (!student || !subject)) return null;
     const summary = isUl ? `ÜL: ${subject}` : (p?.title || title).trim();
     if (!summary) return null;
@@ -248,7 +261,7 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
       });
       onSaved(draft.start, persons);
     } catch (e) {
-      setError(`${t('calendar.saveFailed')}: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`${t('calendar.saveFailed')}: ${commandErrorText(e, t)}`);
       setBusy(false);
       setAskScope(null);
     }
@@ -263,19 +276,26 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
       await backend.remove(existing, scope);
       onSaved();
     } catch (e) {
-      setError(`${t('calendar.deleteFailed')}: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`${t('calendar.deleteFailed')}: ${commandErrorText(e, t)}`);
       setBusy(false);
       setAskScope(null);
     }
   };
 
-  const touch = () => setScheduleTouched(true);
+  // The first change by hand takes over what the title said; the handler then sets its own value on top.
+  const touch = () => { if (pendingPhrase) applyParsed(pendingPhrase); setScheduleTouched(true); };
+  const moveTo = (next: string) => {
+    const from = pendingPhrase?.date ?? date;
+    touch();
+    setDate(next);
+    setEndDate(movedEnd(from, pendingPhrase?.date ?? endDate, next));
+  };
   const todayYmd = ymd(new Date()), tomorrowYmd = ymd(addDays(startOfDay(new Date()), 1));
   const endLabel = hhmm((startMin + duration) % 1440);
 
   return (
     <div className="cal-editor-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) requestClose(); }}>
-      <form className="cal-editor" onSubmit={e => { e.preventDefault(); if (!readOnly) void save(); }} aria-label={existing ? t('calendar.edit') : t('calendar.add')}>
+      <form ref={form} tabIndex={-1} className="cal-editor" onSubmit={e => { e.preventDefault(); if (!readOnly) void save(); }} aria-label={existing ? t('calendar.edit') : t('calendar.add')}>
         <div className="cal-editor-head">
           <h3>{readOnly ? t('calendar.details') : existing ? t('calendar.edit') : t('calendar.add')}</h3>
           <button type="button" className="cal-icon-btn" onClick={onClose} aria-label={t('calendar.close')}><X size={22} /></button>
@@ -361,20 +381,20 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
           <div className="cal-row">
             <span className="cal-row-label">{t('calendar.date')}</span>
             <div className="cal-chips">
-              <button type="button" className={date === todayYmd ? 'active' : ''} onClick={() => { setDate(todayYmd); setEndDate(todayYmd); touch(); }}>{t('calendar.today')}</button>
-              <button type="button" className={date === tomorrowYmd ? 'active' : ''} onClick={() => { setDate(tomorrowYmd); setEndDate(tomorrowYmd); touch(); }}>{t('calendar.tomorrow')}</button>
-              <input type="date" value={date} required onChange={e => { if (e.target.value) { setDate(e.target.value); if (endDate < e.target.value) setEndDate(e.target.value); touch(); } }} />
+              <button type="button" className={date === todayYmd ? 'active' : ''} onClick={() => moveTo(todayYmd)}>{t('calendar.today')}</button>
+              <button type="button" className={date === tomorrowYmd ? 'active' : ''} onClick={() => moveTo(tomorrowYmd)}>{t('calendar.tomorrow')}</button>
+              <input type="date" value={date} required onChange={e => { if (e.target.value) moveTo(e.target.value); }} />
             </div>
           </div>
 
           <div className="cal-row">
             <span className="cal-row-label">{t('calendar.time')}</span>
             <div className="cal-chips">
-              <button type="button" aria-pressed={allDay} className={allDay ? 'active' : ''} onClick={() => { setAllDay(a => !a); touch(); }}>{t('calendar.allDay')}</button>
-              {!allDay && <input type="time" value={hhmm(startMin)} step={300} onChange={e => { const [h, m] = e.target.value.split(':').map(Number); if (!Number.isNaN(h)) { setStartMin(h * 60 + (m || 0)); touch(); } }} />}
+              <button type="button" aria-pressed={allDay} className={allDay ? 'active' : ''} onClick={() => { touch(); setAllDay(!allDay); }}>{t('calendar.allDay')}</button>
+              {!allDay && <input type="time" value={hhmm(startMin)} step={300} onChange={e => { const [h, m] = e.target.value.split(':').map(Number); if (!Number.isNaN(h)) { touch(); setAllDay(false); setStartMin(h * 60 + (m || 0)); } }} />}
               {allDay && (
                 <label className="cal-inline">{t('calendar.until')}
-                  <input type="date" value={endDate} min={date} onChange={e => { if (e.target.value) { setEndDate(e.target.value); touch(); } }} />
+                  <input type="date" value={endDate} min={date} onChange={e => { if (e.target.value) { touch(); setAllDay(true); setEndDate(e.target.value); } }} />
                 </label>
               )}
             </div>
@@ -389,7 +409,7 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
                 const selected = !allDay && startMin === minutes && duration === length;
                 return <button type="button" key={`${lesson.start.getTime()}-${index}`} disabled={busy}
                   className={selected ? 'active' : ''} aria-pressed={selected}
-                  onClick={() => { setAllDay(false); setStartMin(minutes); setDuration(length); touch(); }}>
+                  onClick={() => { touch(); setAllDay(false); setStartMin(minutes); setDuration(length); }}>
                   {hhmm(minutes)}–{hhmm(minutesOfDay(lesson.end))} · {subject}
                 </button>;
               })}
@@ -402,7 +422,7 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
               <span className="cal-row-label">{t('calendar.duration')}</span>
               <div className="cal-chips">
                 {DURATIONS.map(d => (
-                  <button type="button" key={d} className={duration === d ? 'active' : ''} onClick={() => { setDuration(d); touch(); }}>{durationLabel(d)}</button>
+                  <button type="button" key={d} className={duration === d ? 'active' : ''} onClick={() => { touch(); setAllDay(false); setDuration(d); }}>{durationLabel(d)}</button>
                 ))}
                 <span className="cal-muted">{t('calendar.until')} {endLabel}</span>
               </div>
@@ -509,9 +529,8 @@ export default function EventEditor({ request, backend, calendars, defaultCalend
             <span>{askScope === 'save' ? t('calendar.scopeSave') : t('calendar.scopeDelete')}</span>
             <div className="cal-chips">
               <button type="button" disabled={busy} onClick={() => (askScope === 'save' ? save('this') : remove('this'))}>{t('calendar.scopeThis')}</button>
-              {askScope === 'save'
-                ? <button type="button" disabled={busy} onClick={() => save('future')}>{t('calendar.scopeFuture')}</button>
-                : <button type="button" disabled={busy} onClick={() => remove('all')}>{t('calendar.scopeAll')}</button>}
+              <button type="button" disabled={busy} onClick={() => (askScope === 'save' ? save('future') : remove('future'))}>{t('calendar.scopeFuture')}</button>
+              {askScope === 'delete' && <button type="button" disabled={busy} onClick={() => remove('all')}>{t('calendar.scopeAll')}</button>}
               <button type="button" onClick={() => setAskScope(null)}>{t('calendar.cancel')}</button>
             </div>
           </div>

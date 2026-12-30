@@ -42,6 +42,30 @@ test('quick text: dates, times, durations and title', () => {
   assert.deepEqual(parseQuickText('Einkaufen', now), { title: 'Einkaufen' });
 });
 
+test('quick text: numbers that are no time and dates that do not exist stay in the title', () => {
+  for (const title of ['Mathe Kapitel 3-5', 'Raum 10-12', 'Buch Seite 10 bis 14', 'Aufgaben 2-4', 'Uno 3-5'])
+    assert.deepEqual(parseQuickText(title, now), { title });
+  assert.deepEqual(parseQuickText('Mathe Kapitel 10-12 morgen', now), { title: 'Mathe Kapitel 10-12', date: '2026-10-07' });
+  assert.deepEqual(parseQuickText('Training 17-19', now), { title: 'Training', startMinutes: 1020, durationMinutes: 120 });
+  assert.deepEqual(parseQuickText('Training 5-6 Uhr', now), { title: 'Training', startMinutes: 300, durationMinutes: 60 });
+  assert.deepEqual(parseQuickText('Training von 5 bis 6', now), { title: 'Training', startMinutes: 300, durationMinutes: 60 });
+  assert.deepEqual(parseQuickText('Kapitel 3-5 Montag 17-19 Uhr', now), { title: 'Kapitel 3-5', date: '2026-10-12', startMinutes: 1020, durationMinutes: 120 });
+  assert.equal(parseQuickText('Oma 29.2.', new Date(2027, 5, 1)).date, '2028-02-29', 'the next year has one');
+  assert.equal(parseQuickText('Abgabe 31. April', now).date, undefined);
+  assert.equal(parseQuickText('Abgabe 29. Februar', now).date, undefined, '2027 has no 29 February');
+  assert.equal(parseQuickText('Abgabe 29.2.', now).date, undefined);
+  assert.equal(parseQuickText('Abgabe 29. Februar 2028', now).date, '2028-02-29');
+  assert.equal(parseQuickText('Abgabe 29.2.2028', now).date, '2028-02-29');
+});
+
+test('moving an appointment keeps its length in days', async () => {
+  const { movedEnd } = await import('../src/services/calendar/dates.ts');
+  assert.equal(movedEnd('2026-10-06', '2026-10-06', '2026-10-09'), '2026-10-09');
+  assert.equal(movedEnd('2026-10-06', '2026-10-10', '2026-11-02'), '2026-11-06');
+  assert.equal(movedEnd('2026-10-20', '2026-10-27', '2026-03-25'), '2026-04-01', 'across clock changes');
+  assert.equal(movedEnd('2026-10-10', '2026-10-06', '2026-10-12'), '2026-10-12', 'an end before the start counts as one day');
+});
+
 test('learning: usual time, duration, weekday and ranking', () => {
   const samples = [
     { summary: 'Fußball', start: '2026-09-01T17:00:00+02:00', end: '2026-09-01T18:30:00+02:00', allDay: false, calendar: 'calendar.family' },

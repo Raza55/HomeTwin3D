@@ -8,6 +8,8 @@ import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { fanState, statusIndicatorActive } from '../services/fanState';
 import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import './FanMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -17,6 +19,7 @@ export default function FanMarkers({ scene, config, states, connected, open, onO
   onCommand?: (entityId: string, service: string, data?: Record<string, unknown>) => Promise<unknown>;
 }) {
   useConfiguredEntityStates(config, o => Boolean(o.domain === 'fan' || o.statusIndicator));
+  const t = useTranslation();
   const refs = useRef<Record<string, HTMLElement | null>>({});
   const panel = useRef<HTMLElement>(null);
   const pending = useRef(false);
@@ -68,7 +71,7 @@ export default function FanMarkers({ scene, config, states, connected, open, onO
       if (onCommand) await onCommand(current.entityId, service, data);
       else await ha!.callService('fan', service, current.entityId, data);
     }
-    catch (e) { setError(e instanceof Error ? e.message : 'Lüfter konnte nicht gesteuert werden.'); }
+    catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); setDraft(null); }
   };
   return <>{objects.map(o => {

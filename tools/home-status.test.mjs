@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { affectsHomeStatus, summarizeHomeStatus, homeWarnings, setHomeStatusRegistry } from '../src/services/homeStatus.ts';
+import { affectsHomeStatus, summarizeHomeStatus, homeWarnings, offlineSafetySensors, setHomeStatusRegistry } from '../src/services/homeStatus.ts';
 
 const state = (entity_id, value, attributes = {}) => ({ entity_id, state: value, attributes });
 const summary = (...states) => summarizeHomeStatus(Object.fromEntries(states.map(s => [s.entity_id, s])));
@@ -80,4 +80,25 @@ test('Companion app phone and tablet batteries never turn the home indicator red
   } finally { setHomeStatusRegistry([]); }
   // Without registry data the phone battery counts like any other battery.
   assert.equal(summary(phone), 'warning');
+});
+
+test('safety sensors without a connection are listed, but are no alarm', () => {
+  const now = Date.parse('2026-06-01T12:00:00Z');
+  const sensor = (value, minutes, device_class = 'moisture') => ({ ...state('binary_sensor.example', value, { device_class, friendly_name: 'Example sensor' }),
+    last_changed: minutes === undefined ? undefined : new Date(now - minutes * 60_000).toISOString() });
+  const offline = entry => offlineSafetySensors({ [entry.entity_id]: entry }, now);
+  assert.deepEqual(offline(sensor('unavailable', 15)), [{ entityId: 'binary_sensor.example', label: 'Example sensor', since: now - 15 * 60_000 }]);
+  assert.deepEqual(offline(sensor('unavailable', 9)), [], 'a restart of Home Assistant does not list every sensor');
+  assert.equal(offline(sensor('unavailable', undefined)).length, 1, 'unknown duration');
+  assert.equal(offline(sensor('unavailable', undefined))[0].since, undefined);
+  for (const device_class of ['smoke', 'gas', 'carbon_monoxide', 'safety']) assert.equal(offline(sensor('unavailable', 15, device_class)).length, 1, device_class);
+  for (const device_class of ['door', 'battery', 'problem']) assert.deepEqual(offline(sensor('unavailable', 15, device_class)), [], device_class);
+  for (const value of ['on', 'off', 'unknown']) assert.deepEqual(offline(sensor(value, 15)), [], value);
+  assert.deepEqual(offline(state('binary_sensor.example', 'unavailable')), [], 'a removed entity has no class');
+  // The home indicator keeps its colour, but an open list hears about the sensor.
+  const lost = sensor('unavailable', 15);
+  assert.equal(summary(state('person.example', 'home'), lost), 'home');
+  assert.deepEqual(homeWarnings({ [lost.entity_id]: lost }), []);
+  assert.equal(affectsHomeStatus(lost), true);
+  assert.equal(affectsHomeStatus(sensor('off', 15)), false);
 });

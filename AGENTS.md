@@ -15,6 +15,7 @@ Dieses Repository ist öffentlich. Lies [docs/PUBLICATION_PRIVACY.md](docs/PUBLI
 - Vor Screenshots Demo-/QA-Daten verwenden, sichtbare Beschriftungen prüfen und keine privaten Desktop-/Kamerabilder veröffentlichen. Persönliche Modellquellen bleiben außerhalb von Git.
 - Der normale Produktionsbuild verwendet neutrale Defaults. `HOMETWIN_PRIVATE_BUILD=1` ist ausschließlich für lokale private Bereitstellung und darf nicht für öffentliche Artefakte/Pages verwendet werden.
 - Wenn persönliche Daten schon in früheren öffentlichen Commits stehen: klar melden. Ein normaler Löschcommit entfernt keine Historie. Historie/Force-Push oder andere Repositories nur mit konkreter Benutzerautorisierung bereinigen.
+- Nach jeder Änderung an `CHANGELOG.md` `npm run changelog:addon` ausführen; `3dash-addon/CHANGELOG.md` wird daraus erzeugt und nie von Hand bearbeitet.
 - Herkunft, ursprüngliche Lizenz und legitime öffentliche Autorenhinweise erhalten; keine fremden Beiträge umetikettieren.
 
 Diese Regeln gelten auch für kleine Dokumentationsänderungen und Folgeaufträge wie „neuesten Stand synchronisieren“.

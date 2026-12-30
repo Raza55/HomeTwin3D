@@ -8,6 +8,8 @@ import { setMarkerStyle, markerCenterToRef } from '../babylon/MarkerProjection';
 import { useLatest, useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { coffeeState, coffeeProgram, COFFEE_CUP_WARMER_KEY } from '../services/coffeeState';
 import { getActiveHAConnection, sendActiveCommand } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import './CoffeeMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -17,6 +19,7 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
   onCommand?: (domain: string, service: string, entityId: string, data?: Record<string, unknown>) => Promise<unknown>;
 }) {
   useConfiguredEntityStates(config, o => Boolean(o.coffee));
+  const t = useTranslation();
   const refs = useRef<Record<string, HTMLElement | null>>({});
   const panel = useRef<HTMLElement>(null), pending = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -90,7 +93,7 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
         setWarmerNote(setting.value ? 'Tassenwärmer eingeschaltet.' : 'Tassenwärmer ausgeschaltet.');
       } else if (onCommand) await onCommand(domain, service, entityId, data);
       else await ha!.callService(domain, service, entityId, data);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Befehl fehlgeschlagen.'); }
+    } catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); }
   };
   return <>{objects.map(o => {

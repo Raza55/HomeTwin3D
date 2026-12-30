@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { icons } from 'lucide-react';
 import { NullEngine, Scene, MeshBuilder, StandardMaterial } from '@babylonjs/core';
 import { ExteriorMeshPool } from '../src/babylon/ExteriorMeshPool';
-import { reloadAfterRestore } from '../src/babylon/ContextLossRecovery';
+import { installContextLossRecovery, reloadAfterRestore } from '../src/babylon/ContextLossRecovery';
 import { fetchHistory } from '../src/services/haHistoryApi';
 import { HAConnection, setActiveHAConnection, type HALike } from '../src/services/haWebSocket';
 import { computeGraphGeometry } from '../src/utils/graphGeometry';
@@ -174,6 +174,102 @@ test('a rejected token is not retried: HA bans the device after repeated failed 
 });
 
 
+test('a rejected login survives reloads, is tried again after an hour and never names the token', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-01-01T12:00:00Z') });
+  const HOUR = 60 * 60_000, KEY = 'hometwin:rejectedLogin';
+  const { forgetRejectedLogin } = await import('../src/services/haWebSocket');
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); },
+  } });
+  const open: Array<{ dispose(): void }> = [];
+  const load = (options = testOptions) => {
+    const statuses: string[] = [], page = new HAConnection(options, { onStatusChanged: s => statuses.push(s) });
+    open.push(page); page.connect();
+    return { page, statuses };
+  };
+  const reject = (socket: (typeof sockets)[number]) => { socket.receive({ type: 'auth_required' }); socket.receive({ type: 'auth_invalid' }); socket.close(); };
+  try {
+    const first = load();
+    reject(sockets[0]);
+    assert.equal(first.statuses.at(-1), 'auth_error');
+    first.page.dispose();
+    const entry = values.get(KEY)!;
+    assert.ok(!entry.includes(testOptions.token) && !entry.includes(testOptions.url), 'only a hash is kept');
+    assert.ok(JSON.parse(entry).login.length <= 7);
+
+    // Reloads, returning to the page and a network change send no further login.
+    load().page.dispose();
+    const board = load();
+    board.page.forceReconnect(); board.page.verify();
+    assert.equal(sockets.length, 1);
+    assert.deepEqual(board.statuses, ['auth_error'], 'the page still says what is wrong');
+
+    // A corrected token does not wait.
+    load({ ...testOptions, token: 'another' }).page.dispose();
+    assert.equal(sockets.length, 2);
+
+    // The board tries again by itself; after a second rejection it waits twice as long.
+    context.mock.timers.tick(HOUR - 1);
+    assert.equal(sockets.length, 2);
+    context.mock.timers.tick(1);
+    assert.equal(sockets.length, 3);
+    reject(sockets[2]);
+    context.mock.timers.tick(HOUR);
+    assert.equal(sockets.length, 3);
+    context.mock.timers.tick(HOUR);
+    assert.equal(sockets.length, 4);
+    login(sockets[3]);
+    assert.equal(board.statuses.at(-1), 'connected');
+    assert.equal(values.has(KEY), false, 'a login that works clears the memory');
+    board.page.dispose();
+
+    // Saving the connection in the settings: the new connection tries at once.
+    const again = load(); reject(sockets[4]); again.page.dispose();
+    load().page.dispose();
+    assert.equal(sockets.length, 5);
+    forgetRejectedLogin();
+    load().page.dispose();
+    assert.equal(sockets.length, 6);
+
+    // Two pages sending the same login at the same moment count as one rejection.
+    forgetRejectedLogin();
+    const pages = [load(), load()], count = sockets.length;
+    reject(sockets[count - 2]); reject(sockets[count - 1]);
+    pages[1].page.dispose();
+    context.mock.timers.tick(HOUR);
+    assert.equal(sockets.length, count + 1, 'the first pause stays one hour');
+    pages[0].page.dispose();
+
+    // An entry from the future (clock set back) or a broken one never blocks.
+    values.set(KEY, JSON.stringify({ ...JSON.parse(entry), at: Date.now() + 5 * HOUR }));
+    load().page.dispose();
+    values.set(KEY, '{');
+    load().page.dispose();
+    assert.equal(sockets.length, count + 3);
+  } finally {
+    for (const page of open) page.dispose();
+    restore();
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage); else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('the weather service only gets a position of about one kilometre', async () => {
+  const { fetchWeather } = await import('../src/services/weatherApi');
+  const originalFetch = globalThis.fetch, requests: URL[] = [];
+  globalThis.fetch = async url => { requests.push(new URL(String(url))); return Response.json({ current: { weather_code: 0, cloud_cover: 0, rain: 0, snowfall: 0 } }); };
+  try {
+    await fetchWeather(1 / 8.1, -1 / 1.3);
+    assert.deepEqual([requests[0].searchParams.get('latitude'), requests[0].searchParams.get('longitude')], ['0.12', '-0.77']);
+    await fetchWeather(0.12, -0.77); // the exact position arriving later is the same place
+    assert.equal(requests.length, 1);
+    await fetchWeather(0.14, -0.77);
+    assert.equal(requests.length, 2);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('entity signals preserve batched dependencies and ignore unrelated updates', async () => {
   const { configuredEntityIds, entityStatesVersion, notifyEntityStates } = await import('../src/services/entityStateSignal');
   const ids = configuredEntityIds({ entityId: 'sensor.temperature', nested: [{ entityId: 'sensor.power' }], label: 'plain label' });
@@ -277,7 +373,8 @@ test('verify pings a healthy socket and reconnects only without pong', async () 
     assert.equal(sockets.length, 1, 'healthy socket is kept');
     assert.equal(statuses.length, before, 'no status flicker');
     connection.verify(40);
-    await new Promise(resolve => setTimeout(resolve, 80));
+    // On a busy machine the timer is late and grants one more short wait.
+    for (let i = 0; i < 40 && sockets.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(sockets.length, 2, 'a silent socket is replaced');
     assert.equal(statuses.at(-1), 'connecting');
     connection.verify(40); // handshake in progress: left to the watchdog
@@ -295,9 +392,80 @@ test('state stream and state list are requested only by callers that use them', 
     full.connect(); login(sockets[1]);
     optedOut.connect(); login(sockets[2]);
     assert.deepEqual(sockets[0].types(), ['auth']);
-    assert.deepEqual(sockets[1].types(), ['auth', 'subscribe_events', 'get_states']);
+    assert.deepEqual(sockets[1].types(), ['auth', 'subscribe_entities'], 'one subscription delivers list and changes');
     assert.deepEqual(sockets[2].types(), ['auth']);
   } finally { statusOnly.dispose(); full.dispose(); optedOut.dispose(); restore(); }
+});
+
+test('the compressed stream yields the same states as full events', async () => {
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const lists: import('../src/types').HAState[][] = [];
+  const changes: import('../src/types').HAState[] = [];
+  const connection = new HAConnection(testOptions, { onInitialStates: list => lists.push(list), onStateChanged: (_id, state) => changes.push(state) });
+  try {
+    connection.connect(); login(sockets[0]);
+    const id = sockets[0].sent.find(m => m.type === 'subscribe_entities')!.id;
+    const push = (event: object) => sockets[0].receive({ id, type: 'event', event });
+    sockets[0].receive({ id, type: 'result', success: true, result: null });
+    push({ a: { 'sensor.power': { s: '40', a: { unit_of_measurement: 'W', old: 1 }, c: 'x', lc: 1000.5 }, 'sensor.temperature': { s: '21', a: {}, lc: 1000 } } });
+    assert.equal(lists.length, 1);
+    assert.deepEqual(lists[0][0], { entity_id: 'sensor.power', state: '40', attributes: { unit_of_measurement: 'W', old: 1 }, last_changed: '1970-01-01T00:16:40.500Z' });
+    assert.equal(changes.length, 0, 'the list is not reported as changes');
+    push({ c: { 'sensor.power': { '+': { s: '42', c: 'y', lc: 1010 } } } });
+    assert.deepEqual(changes[0], { entity_id: 'sensor.power', state: '42', attributes: { unit_of_measurement: 'W', old: 1 }, last_changed: new Date(1010000).toISOString() });
+    push({ c: { 'sensor.power': { '+': { a: { extra: true }, lu: 1020 }, '-': { a: ['old'] } } } });
+    assert.deepEqual(changes[1], { entity_id: 'sensor.power', state: '42', attributes: { unit_of_measurement: 'W', extra: true }, last_changed: new Date(1010000).toISOString() }, 'an attribute update keeps last_changed');
+    assert.notEqual(changes[1], changes[0], 'every change is a new object');
+    assert.deepEqual(changes[0].attributes, { unit_of_measurement: 'W', old: 1 }, 'earlier objects stay as they were');
+    push({ a: { 'light.second': { s: 'on', a: { brightness: 5 }, lc: 1030 } }, r: ['sensor.temperature'] });
+    assert.deepEqual(changes.slice(2).map(s => [s.entity_id, s.state]), [['light.second', 'on'], ['sensor.temperature', 'unavailable']]);
+    push({ c: { 'sensor.temperature': { '+': { s: '22' } } } });
+    assert.equal(changes.length, 4, 'a change of an unknown entity is ignored');
+    assert.equal(lists.length, 1);
+    // A new socket starts over with a complete list.
+    connection.forceReconnect(); login(sockets[1]);
+    const next = sockets[1].sent.find(m => m.type === 'subscribe_entities')!.id;
+    sockets[1].receive({ id: next, type: 'event', event: { a: { 'sensor.power': { s: '7', a: {}, lc: 2000 } } } });
+    assert.deepEqual(lists[1].map(s => s.state), ['7']);
+  } finally { connection.dispose(); restore(); }
+});
+
+test('a server without the compressed stream gets the full events and one list', async () => {
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const lists: unknown[] = [], changes: string[] = [];
+  const connection = new HAConnection(testOptions, { onInitialStates: list => lists.push(list), onStateChanged: (_id, state) => changes.push(state.state) });
+  try {
+    connection.connect(); login(sockets[0]);
+    const id = sockets[0].sent.find(m => m.type === 'subscribe_entities')!.id;
+    sockets[0].receive({ id, type: 'result', success: false, error: { code: 'unknown_command', message: 'Unknown command.' } });
+    assert.deepEqual(sockets[0].types(), ['auth', 'subscribe_entities', 'subscribe_events', 'get_states']);
+    const [, , events, states] = sockets[0].sent;
+    sockets[0].receive({ id: states.id, type: 'result', success: true, result: [{ entity_id: 'sensor.power', state: '1', attributes: {} }] });
+    sockets[0].receive({ id: events.id, type: 'event', event: { event_type: 'state_changed', data: { entity_id: 'sensor.power', new_state: { entity_id: 'sensor.power', state: '2', attributes: {} } } } });
+    assert.equal(lists.length, 1);
+    assert.deepEqual(changes, ['2']);
+  } finally { connection.dispose(); restore(); }
+});
+
+test('any answer keeps the socket, and a busy page gets one more wait before a reconnect', async () => {
+  const { HAConnection, sockets, login, restore } = await fakeHASockets();
+  const connection = new HAConnection(testOptions, {});
+  const now = performance.now;
+  try {
+    connection.connect(); login(sockets[0]);
+    connection.verify(40);
+    sockets[0].receive({ id: 999, type: 'result', success: true, result: null });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(sockets.length, 1, 'another message proves the connection, too');
+    connection.verify(40);
+    performance.now = () => now.call(performance) + 5000; // the timer seems to fire five seconds late
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(sockets.length, 1, 'the messages of a blocked page are read first');
+    sockets[0].receive({ id: 1000, type: 'pong' });
+    performance.now = now;
+    await new Promise(resolve => setTimeout(resolve, 2100));
+    assert.equal(sockets.length, 1);
+  } finally { performance.now = now; connection.dispose(); restore(); }
 });
 
 test('a reconnect neither rewrites the config nor skips the snapshot signal', async () => {
@@ -361,4 +529,102 @@ test('a restored graphics context reloads the board, but not the editor or while
   assert.equal(reloadAfterRestore('#/board', element(true)), 'wait');
   assert.equal(reloadAfterRestore('#/editor', null), 'no');
   assert.equal(reloadAfterRestore('#/onboarding', null), 'no');
+});
+
+test('a lost graphics context never ends in an empty view without a word', context => {
+  const globals = globalThis as Record<string, unknown>;
+  const names = ['document', 'location', 'sessionStorage'];
+  const originals = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  context.mock.method(performance, 'now', () => Date.now());
+  for (const method of ['warn', 'error'] as const) context.mock.method(console, method, () => {});
+  let listeners: Array<{ type: string; run: () => void }> = [];
+  const send = (type: string) => { for (const entry of [...listeners]) if (entry.type === type) entry.run(); };
+  let reloads = 0, typing = false;
+  const page = {
+    hidden: false, activeElement: { matches: () => typing },
+    addEventListener: (type: string, run: () => void) => { listeners.push({ type, run }); },
+    removeEventListener: (type: string, run: () => void) => { listeners = listeners.filter(entry => entry.type !== type || entry.run !== run); },
+  };
+  const address = { hash: '#/', reload: () => { reloads++; } };
+  const stubs: Record<string, unknown> = { document: page, location: address, sessionStorage: { getItem: () => null, setItem() {} } };
+  for (const name of names) Object.defineProperty(globals, name, { configurable: true, writable: true, value: stubs[name] });
+  const minutes = (count: number) => { for (let i = 0; i < count * 60; i++) context.mock.timers.tick(1000); };
+  try {
+    const engine = new NullEngine(), calls: string[] = [];
+    const lose = () => engine.onContextLostObservable.notifyObservers(engine), restore = () => engine.onContextRestoredObservable.notifyObservers(engine);
+    const dispose = installContextLossRecovery(engine, () => calls.push('restored'), () => calls.push('given up'));
+
+    // The editor keeps its unsaved work, with or without a restore.
+    address.hash = '#/editor';
+    lose(); minutes(1);
+    assert.deepEqual([reloads, ...calls], [0, 'given up'], 'an empty editor says so and leaves the reload to the user');
+    calls.length = 0;
+    restore(); minutes(1);
+    assert.deepEqual([reloads, ...calls], [0, 'restored']);
+
+    // The board waits for whoever is typing, whether the context is back or not.
+    address.hash = '#/'; typing = true; calls.length = 0;
+    lose(); minutes(5);
+    assert.equal(reloads, 0);
+    typing = false; context.mock.timers.tick(2000);
+    assert.equal(reloads, 1);
+    typing = true;
+    lose(); minutes(29);
+    assert.equal(reloads, 1);
+    minutes(2);
+    assert.equal(reloads, 2, 'a forgotten form does not keep the board empty for good');
+    lose();
+    for (let i = 0; i < 9; i++) { minutes(5); send('keydown'); }
+    assert.equal(reloads, 2, 'someone who writes for longer keeps the text');
+    // A form left open in the background: whoever comes back finds it, and has time to finish it.
+    page.hidden = true; send('visibilitychange'); minutes(50);
+    page.hidden = false; send('visibilitychange'); minutes(20);
+    assert.equal(reloads, 2);
+    minutes(11);
+    assert.equal(reloads, 3);
+    typing = false;
+    assert.deepEqual(calls, []);
+
+    // The fourth loss within ten minutes.
+    minutes(11); reloads = 0;
+    for (let i = 0; i < 3; i++) { lose(); context.mock.timers.tick(4000); minutes(1); }
+    assert.equal(reloads, 3);
+    lose(); context.mock.timers.tick(4000);
+    assert.deepEqual([reloads, ...calls], [3, 'given up'], 'no reload right away, but the page is told');
+    minutes(6);
+    assert.deepEqual([reloads, ...calls], [3, 'given up']);
+    minutes(1);
+    assert.equal(reloads, 4, 'next attempt as soon as the oldest reload is ten minutes old');
+
+    // A restore replaces the planned attempt; at the limit the incomplete board is announced as well.
+    calls.length = 0;
+    lose(); context.mock.timers.tick(4000);
+    restore();
+    assert.deepEqual(calls, ['given up', 'restored']);
+    context.mock.timers.tick(200);
+    assert.deepEqual([reloads, ...calls], [4, 'given up', 'restored', 'given up']);
+
+    // A hidden page may get its context back when it is shown.
+    minutes(11); reloads = 0; calls.length = 0;
+    page.hidden = true;
+    lose(); minutes(2);
+    assert.equal(reloads, 0);
+    const waiting = listeners.length;
+    page.hidden = false; send('visibilitychange');
+    context.mock.timers.tick(1000); restore();
+    assert.equal(listeners.length, waiting - 1);
+    context.mock.timers.tick(200);
+    assert.equal(reloads, 1);
+
+    lose(); dispose(); minutes(1);
+    assert.equal(reloads, 1, 'nothing happens after the scene is gone');
+    assert.equal(listeners.length, 0);
+    engine.dispose();
+  } finally {
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globals[name];
+    }
+  }
 });

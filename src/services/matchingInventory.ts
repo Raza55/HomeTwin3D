@@ -1,19 +1,25 @@
 import type { HAState, LightType } from '../types';
-import { getActiveHAConnection } from './haWebSocket';
+import { getActiveHAConnection } from './haWebSocket.ts';
+import { invalidateRegistries, registryList } from './haRegistry.ts';
 import type { MatchEntity } from './floorplanMatching';
 
 export interface MatchingInventory { entities: MatchEntity[]; lightTypes: Record<string, LightType>; note: string }
-export async function loadMatchingInventory(): Promise<MatchingInventory> {
+/**
+ * Entities with their rooms and devices. A caller that brings the states it needs gets them
+ * joined with the shared registry lists; without an argument everything is read afresh.
+ */
+export async function loadMatchingInventory(known?: HAState[]): Promise<MatchingInventory> {
   const ha = getActiveHAConnection();
   if (!ha?.isConnected) throw new Error('Bitte Home Assistant verbinden und erneut laden.');
-  const raw = await ha.request({ type: 'get_states' });
+  if (!known) invalidateRegistries(ha);
+  const raw = known ?? await ha.request({ type: 'get_states' });
   // The demo connection answers every request with an empty object.
   if (!Array.isArray(raw)) throw new Error('Diese Verbindung liefert keine Entity-Liste (z. B. im Demo-Modus). Bitte im Live-Modus zuordnen.');
   const states = raw as HAState[];
   const registry = await Promise.allSettled([
-    ha.request({ type: 'config/area_registry/list' }), ha.request({ type: 'config/device_registry/list' }), ha.request({ type: 'config/entity_registry/list' }),
+    registryList(ha, 'area'), registryList(ha, 'device'), registryList(ha, 'entity'),
   ]);
-  const list = <T,>(i: number): T[] => registry[i].status === 'fulfilled' && Array.isArray(registry[i].value) ? registry[i].value as T[] : [];
+  const list = <T,>(i: number): T[] => { const result = registry[i]; return result.status === 'fulfilled' ? result.value as T[] : []; };
   const areas = list<{ area_id: string; name: string }>(0);
   const devices = new Map(list<{ id: string; area_id?: string; name?: string; name_by_user?: string }>(1).map(d => [d.id, d]));
   const registered = new Map(list<{ entity_id: string; area_id?: string; device_id?: string; disabled_by?: string; platform?: string }>(2).map(e => [e.entity_id, e]));

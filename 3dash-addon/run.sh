@@ -10,8 +10,12 @@ if [[ -d /data/shared && ! -e /config/shared/state.json ]]; then
     bashio::log.info "Shared installation moved to the add-on config folder"
 fi
 mkdir -p /config/shared/objects /config/shared-tmp
+# Leftovers of uploads that were cut off (up to 512 MB each); no upload runs yet.
+find /config/shared-tmp -type f -delete
 chown -R nginx:nginx /config/shared /config/shared-tmp
 PIN="$(bashio::config 'write_pin')"
+# An option that is not set reads as "null", which would pass as a PIN of four letters.
+[[ "${PIN}" == "null" ]] && PIN=""
 if [[ "${PIN}" =~ ^[A-Za-z0-9._-]{4,64}$ ]]; then
     # As a regular expression: nginx compares plain map values without regard to case.
     echo "\"~^${PIN//./\\.}\$\" 1;" > /etc/nginx/hometwin-pin.map
@@ -21,10 +25,11 @@ if [[ "${PIN}" =~ ^[A-Za-z0-9._-]{4,64}$ ]]; then
     fi
 else
     : > /etc/nginx/hometwin-pin.map
-    if [[ -n "${PIN}" && "${PIN}" != "null" ]]; then
+    if [[ -n "${PIN}" ]]; then
         bashio::log.warning "write_pin ignored: use 4-64 characters (A-Z a-z 0-9 . _ -)"
     fi
     bashio::log.info "Shared installation: read-only (no write_pin)"
 fi
 
-exec nginx -g "daemon off;"
+# The second directive sends errors outside of the server block (nginx.conf) to the add-on log, too.
+exec nginx -g "daemon off; error_log stderr warn;"

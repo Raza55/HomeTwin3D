@@ -58,6 +58,8 @@ export interface SceneContext {
    * visible changes). Used to schedule background work that may block a frame.
    */
   isStatic: (quietMs?: number, ignoreChanges?: boolean) => boolean;
+  /** True while an opaque full screen page hides the board: nothing is drawn until it is false again. */
+  setCovered(value: boolean): void;
   dispose: () => void;
 }
 
@@ -68,6 +70,10 @@ export interface CreateSceneOptions {
   stencil?: boolean;
   /** Frame-rate cap while there is no input and the camera is still; 0 renders every frame. */
   idleFrameRate?: number;
+  /** The 3D view is gone and no reload follows for now (see ContextLossRecovery): tell the user and offer one. */
+  onGraphicsLost?: () => void;
+  /** The graphics context is back (called on every restore). */
+  onGraphicsRestored?: () => void;
 }
 
 /** Counters of what keeps the render loop out of idle (perf overlay diagnostics). */
@@ -91,6 +97,20 @@ const CHANGE_HOLD_MS = 300;
 const CHANGE_FOLLOW_UP_FRAMES = 2;
 /** While nothing changes, render this often so a missed change shows up quickly. */
 const STATIC_FRAME_INTERVAL_MS = 500;
+/**
+ * Rain, snow and wind in the trees go on for hours. After a while without input
+ * tablets draw them at about 12 fps. Keep it below 100 ms, the longest time step
+ * of WeatherEffects.
+ */
+const AMBIENT_FRAME_INTERVAL_MS = 83;
+const AMBIENT_AFTER_MS = 60_000;
+/** A frame may come this early, so a 60 Hz display settles at every 2nd refresh for 30 fps. */
+const FRAME_JITTER_MS = 4;
+/**
+ * Something that moves for minutes (the cleaning robot, a blind) refreshes the sun
+ * shadow map this often. Drawing the map costs as much as the picture itself.
+ */
+const MOVING_SHADOW_INTERVAL_MS = 250;
 
 export function applyCameraControlSensitivity(camera: ArcRotateCamera): void {
   camera.wheelPrecision = CAMERA_CONTROL_SENSITIVITY.wheelPrecision;
@@ -300,6 +320,11 @@ export function createScene(
   let lastRequest = performance.now();
   let followUpFrames = 0;
   let lastRender = 0;
+  let covered = false;
+  // The last frame was compared with the one before it (skipped while someone interacts).
+  let compared = false;
+  // Only the weather moves and nobody is there to watch it closely.
+  let ambientMotion = false;
   const changeMonitor = new SceneChangeMonitor(scene);
   const snapshot = setupSnapshotRendering(scene, engine);
   // Restarts a sleeping render loop (see renderFrame); set once the loop exists.
@@ -313,7 +338,7 @@ export function createScene(
   setMarkerRenderRequest(scene, () => { wakeStats.markerRequests++; requestRender(); });
   const isStatic = (quietMs = 3000, ignoreChanges = false) => {
     const now = performance.now();
-    return !document.hidden && now - lastActivity > quietMs && (ignoreChanges || now - lastChange > quietMs);
+    return !document.hidden && !covered && now - lastActivity > quietMs && (ignoreChanges || now - lastChange > quietMs);
   };
   const lastView = new Float64Array(16);
   const reportedRenderErrors = new Set<string>();
@@ -327,23 +352,29 @@ export function createScene(
   activityEvents.forEach(type => window.addEventListener(type, markActive, { passive: true, capture: true }));
   window.addEventListener('resize', markActive);
 
+  /**
+   * Time between two frames in the present state, 0 for every display refresh.
+   * Without input: idle frame rate while something changes (animations, HA
+   * updates), otherwise only a low floor rate. Frames that would be identical
+   * are skipped.
+   */
+  const frameInterval = (now: number) => {
+    if (!idleFrameInterval || now - lastActivity <= IDLE_AFTER_MS) return 0;
+    if (!compared || followUpFrames > 0 || now - lastRequest < CHANGE_HOLD_MS) return idleFrameInterval;
+    return ambientMotion ? Math.max(idleFrameInterval, AMBIENT_FRAME_INTERVAL_MS) : STATIC_FRAME_INTERVAL_MS;
+  };
+  // Nothing to draw for a while: stop the loop instead of finishing an empty
+  // frame on every display refresh (~60 wake-ups per second on a wall tablet).
+  // Input, render requests and a timer wake it.
+  const restBetweenFrames = (interval: number) => {
+    if (interval > idleFrameInterval && !engine.isWebGPU) sleepUntil(lastRender + interval - FRAME_JITTER_MS);
+  };
+
   const renderFrame = () => {
-    if (document.hidden) return;
+    if (document.hidden || covered) return;
     const now = performance.now();
-    if (idleFrameInterval && now - lastActivity > IDLE_AFTER_MS) {
-      // Without input: idle frame rate while something changes (animations,
-      // HA updates), otherwise only a low floor rate. Frames that would be
-      // identical are skipped. A little jitter allowance lets a 60 Hz display
-      // settle at every 2nd frame for 30 fps.
-      const interval = followUpFrames > 0 || now - lastRequest < CHANGE_HOLD_MS ? idleFrameInterval : STATIC_FRAME_INTERVAL_MS;
-      if (now - lastRender < interval - 4) {
-        // Nothing to draw until the next floor frame: stop the loop instead of
-        // finishing an empty frame on every display refresh (~60 wake-ups per
-        // second on a wall tablet). Input, render requests and a timer wake it.
-        if (interval === STATIC_FRAME_INTERVAL_MS && !engine.isWebGPU) sleepUntil(lastRender + interval);
-        return;
-      }
-    }
+    const interval = frameInterval(now);
+    if (now - lastRender < interval - FRAME_JITTER_MS) { restBetweenFrames(interval); return; }
     lastRender = now;
     snapshot?.prepareFrame();
     try {
@@ -368,12 +399,18 @@ export function createScene(
     // The result only matters for the idle frame rate and WebGPU snapshots: while the
     // user interacts (or inertia moves the view) every frame renders anyway. The
     // first idle check then reports the accumulated change once.
-    const needsChangeCheck = now - lastActivity > IDLE_AFTER_MS || followUpFrames > 0 || !!snapshot?.active;
-    if (needsChangeCheck && changeMonitor.check()) {
-      lastChange = now; followUpFrames = CHANGE_FOLLOW_UP_FRAMES; snapshot?.invalidate();
+    compared = now - lastActivity > IDLE_AFTER_MS || followUpFrames > 0 || !!snapshot?.active;
+    ambientMotion = false;
+    if (compared && changeMonitor.check()) {
+      // The day demo plays without input and WebGPU keeps its loop running, so both stay at the idle rate.
+      ambientMotion = changeMonitor.ambientOnly && tablet && !engine.isWebGPU && now - lastActivity > AMBIENT_AFTER_MS && !scene.metadata?.alwaysAnimateWeather;
+      lastChange = now; snapshot?.invalidate();
+      if (!ambientMotion) followUpFrames = CHANGE_FOLLOW_UP_FRAMES;
       const reason = changeMonitor.lastReason.replace(/ .*/, m => m.slice(0, 24));
       wakeStats.changes[reason] = (wakeStats.changes[reason] ?? 0) + 1;
     }
+    // Rest from here on: an empty pass in between would also shorten the time step Babylon measures.
+    restBetweenFrames(frameInterval(now));
   };
   let renderLoopRunning = false;
   const startRenderLoop = () => {
@@ -396,7 +433,21 @@ export function createScene(
   }
   wakeLoop = () => {
     if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = null; }
-    if (!disposed) startRenderLoop();
+    if (!disposed && !covered) startRenderLoop();
+  };
+  // Input on the covering page counts as activity (the listeners sit on the window),
+  // so without this the hidden board would draw at the full frame rate.
+  const setCovered = (value: boolean) => {
+    if (disposed || value === covered) return;
+    covered = value;
+    if (covered) {
+      wakeLoop(); // drops a pending floor frame
+      if (!engine.isWebGPU) stopRenderLoop();
+      return;
+    }
+    engine.resize();
+    markActive();
+    requestRender();
   };
 
   startRenderLoop();
@@ -419,7 +470,11 @@ export function createScene(
 
   // Babylon rebuilt every resource; draw the scene again right away instead of
   // waiting for the next floor frame (see ContextLossRecovery).
-  const disposeContextLossRecovery = installContextLossRecovery(engine, () => { markActive(); requestRender(); });
+  const disposeContextLossRecovery = installContextLossRecovery(engine, () => {
+    markActive();
+    requestRender();
+    options?.onGraphicsRestored?.();
+  }, options?.onGraphicsLost);
 
   function dispose() {
     disposed = true;
@@ -436,7 +491,7 @@ export function createScene(
     engine.dispose();
   }
 
-  return { engine, scene, camera, hemiLight, sunLight, glowLayer, highlightLayer, requestRender, requestFrame, isStatic, dispose };
+  return { engine, scene, camera, hemiLight, sunLight, glowLayer, highlightLayer, requestRender, requestFrame, isStatic, setCovered, dispose };
 }
 
 /**
@@ -520,6 +575,9 @@ function renderSunShadowsOnChange(sg: ShadowGenerator): void {
   // Materials/textures may still be compiling during the first frames.
   let warmupFrames = 120;
   scene.executeWhenReady(() => map.resetRefreshCounter());
+  // A move waits here until the map may be drawn again. The frame after the last move (at
+  // the latest the next floor frame) still sees it, so the shadow ends in the right place.
+  let pendingMove = false, lastMoveRefresh = -Infinity;
 
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (!sun.shadowEnabled) return;
@@ -547,19 +605,27 @@ function renderSunShadowsOnChange(sg: ShadowGenerator): void {
       const matrix = mesh.computeWorldMatrix().m;
       const visible = mesh.isEnabled() && mesh.isVisible;
       const previous = casters.get(mesh);
-      if (!previous || previous.visible !== visible || previous.material !== mesh.material || !sameMatrix(previous.matrix, matrix)) {
+      if (!previous || previous.visible !== visible || previous.material !== mesh.material) {
         if (previous) { previous.matrix.set(matrix); previous.visible = visible; previous.material = mesh.material; }
         else casters.set(mesh, { matrix: Float64Array.from(matrix), visible, material: mesh.material });
         dirty = true;
+      } else if (!sameMatrix(previous.matrix, matrix)) {
+        previous.matrix.set(matrix);
+        pendingMove = true;
       } else if ((mesh.skeleton || mesh.morphTargetManager) && visible) {
         // Only meshes a running animation actually deforms (an unrelated running
         // appliance re-rendered the sun map every frame).
-        if (animated(mesh)) dirty = true;
+        if (animated(mesh)) pendingMove = true;
       }
     }
     if (casters.size > renderList.length) {
       const current = new Set(renderList);
       for (const mesh of casters.keys()) if (!current.has(mesh)) { casters.delete(mesh); dirty = true; }
+    }
+    // The first move after a rest shows at once. The day demo shows its moving shadows close up.
+    const now = performance.now();
+    if (pendingMove && (dirty || scene.metadata?.alwaysAnimateWeather || now - lastMoveRefresh >= MOVING_SHADOW_INTERVAL_MS)) {
+      dirty = true; pendingMove = false; lastMoveRefresh = now;
     }
     if (dirty) map.resetRefreshCounter();
   });

@@ -24,6 +24,8 @@ export default function LightQuickControls({ label, state, connected, anchor, on
   const [busy,setBusy] = useState(false);
   const editing = useRef(false);
   const pending = useRef(false);
+  // A touch screen has no Escape key.
+  const [mouse] = useState(() => matchMedia('(any-pointer: fine)').matches);
   const a = state?.attributes;
   const modes = a?.supported_color_modes ?? (a?.color_mode ? [a.color_mode] : []);
   const dim = modes.length ? modes.some(m=>!['onoff','unknown'].includes(m)) : typeof a?.brightness === 'number';
@@ -33,7 +35,8 @@ export default function LightQuickControls({ label, state, connected, anchor, on
   const min = a?.min_color_temp_kelvin ?? 2000, max = a?.max_color_temp_kelvin ?? 6500;
   useEffect(()=>{
     if(editing.current) return;
-    setLevel(Math.round((a?.brightness ?? 255)/255*100));
+    // A lamp that is off reports no level. At 100 % a tap for full brightness would change nothing and send nothing.
+    setLevel(state?.state==='off' ? 0 : Math.round((a?.brightness ?? 255)/255*100));
     setKelvin(a?.color_temp_kelvin ?? 3000);
     if(a?.rgb_color) setColor('#'+a.rgb_color.map(c=>Math.round(c).toString(16).padStart(2,'0')).join(''));
   },[state]);
@@ -75,6 +78,6 @@ export default function LightQuickControls({ label, state, connected, anchor, on
     {rgb && !hideColors && <div className="light-quick-colors" aria-label="Lichtfarbe">{[['Warm','#ffbb66'],['Rot','#ff5050'],['Grün','#63de9a'],['Blau','#709eff'],['Violett','#c58aff']].map(([name,hex])=><button key={hex} aria-label={`Farbe ${name}`} title={name} disabled={!available||busy} style={{background:hex}} onClick={()=>setRgb(hex)}/>)}<input aria-label="Eigene Lichtfarbe" title="Eigene Lichtfarbe" type="color" value={color} disabled={!available||busy} onChange={e=>setRgb(e.target.value)}/></div>}
     </>}
     {error && <p className="light-quick-error" role="alert">{error}</p>}
-    <footer><span>{busy?'Wird gesendet …':anchor.pinned?'Esc zum Schließen':'Klick zum Fixieren'}</span><button disabled={syncLocked} aria-label="Weitere Lichtoptionen" onClick={onMore}><SlidersHorizontal size={14}/>Mehr</button></footer>
+    <footer><span>{busy?'Wird gesendet …':!anchor.pinned?'Klick zum Fixieren':mouse?'Esc zum Schließen':'Außerhalb tippen zum Schließen'}</span><button disabled={syncLocked} aria-label="Weitere Lichtoptionen" onClick={onMore}><SlidersHorizontal size={14}/>Mehr</button></footer>
   </div>;
 }

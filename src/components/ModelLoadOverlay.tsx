@@ -2,8 +2,11 @@ import { useTranslation } from '../contexts/LanguageContext';
 import './ModelLoadOverlay.css';
 
 export interface ModelLoadOverlayProps {
-  /** 'download': the shared model is being fetched; 'loading': the scene is being built; 'failed': error card. */
-  phase: 'download' | 'loading' | 'failed';
+  /**
+   * 'download': the shared model is being fetched; 'loading': the scene is being built;
+   * 'failed' and 'graphics': error cards (no model, or its picture is gone; retry then reloads the page).
+   */
+  phase: 'download' | 'loading' | 'failed' | 'graphics';
   /** Percentage 0 to 100 when known. */
   percent?: number | null;
   onRetry?: () => void;
@@ -13,13 +16,14 @@ export interface ModelLoadOverlayProps {
 /** Board and editor: progress while the model downloads and loads, and an error card with retry. */
 export default function ModelLoadOverlay({ phase, percent, onRetry, onSettings }: ModelLoadOverlayProps) {
   const t = useTranslation();
-  if (phase === 'failed') {
+  if (phase === 'failed' || phase === 'graphics') {
+    const graphics = phase === 'graphics';
     return (
       <div className="model-load-overlay">
         <div className="model-load-card" role="alert">
-          <p>{t('app.model.failed')}</p>
+          <p>{t(graphics ? 'app.graphics.lost' : 'app.model.failed')}</p>
           <div className="model-load-actions">
-            {onRetry && <button type="button" onClick={onRetry}>{t('app.model.retry')}</button>}
+            {onRetry && <button type="button" onClick={onRetry}>{t(graphics ? 'app.graphics.reload' : 'app.model.retry')}</button>}
             {onSettings && <button type="button" onClick={onSettings}>{t('settings.title')}</button>}
           </div>
         </div>

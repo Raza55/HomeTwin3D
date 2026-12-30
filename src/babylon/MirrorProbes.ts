@@ -8,6 +8,7 @@ import { ReflectionProbe } from '@babylonjs/core/Probes/reflectionProbe.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import { isReplacedByRenderBatch } from './RenderBatch';
 import { reducedEffects } from './DeviceClass';
+import { releasePickCache } from './PickCache';
 
 /**
  * Static reflections for mirrors.
@@ -58,10 +59,14 @@ function facing(scene: Scene, meshes: AbstractMesh[], center: Vector3): Vector3 
   return free(normal) >= free(normal.negate()) ? normal : normal.negate();
 }
 
-/** Axis-aligned room box around a point, from rays to the nearest surfaces (for box-projected reflections). */
+/**
+ * Axis-aligned room box around a point, from rays to the nearest surfaces (for box-projected reflections).
+ * Batches are left out: their sources stay enabled and are hit at the same distance.
+ */
 function roomBox(scene: Scene, origin: Vector3, ignore: AbstractMesh[]): { center: Vector3; size: Vector3 } {
   const reach = (dir: Vector3) => scene.pickWithRay(new Ray(origin, dir, 6),
-    m => !ignore.includes(m) && m.isEnabled() && m.isVisible && m.getTotalVertices() > 0 && (m.material?.alpha ?? 1) >= 1)?.distance ?? 3;
+    m => !ignore.includes(m) && !m.metadata?.renderBatch && !m.metadata?.shadowBatch && m.isEnabled() && m.isVisible
+      && m.getTotalVertices() > 0 && (m.material?.alpha ?? 1) >= 1)?.distance ?? 3;
   const min = new Vector3(-reach(new Vector3(-1, 0, 0)), -reach(new Vector3(0, -1, 0)), -reach(new Vector3(0, 0, -1)));
   const max = new Vector3(reach(new Vector3(1, 0, 0)), reach(new Vector3(0, 1, 0)), reach(new Vector3(0, 0, 1)));
   return { center: origin.add(min.add(max).scale(.5)), size: max.subtract(min) };
@@ -104,6 +109,8 @@ export function setupMirrorProbes(scene: Scene, groups: Map<PBRMaterial, Abstrac
       const box = roomBox(scene, mirror.position, mirror.meshes);
       probe.cubeTexture.boundingBoxPosition = box.center;
       probe.cubeTexture.boundingBoxSize = box.size;
+      // Later captures cast no more rays.
+      if (mirrors.every(m => m === mirror || m.probe)) releasePickCache(scene);
       // Same drawn set as the camera (batches stand in for sources), limited to the surroundings.
       probe.cubeTexture.renderListPredicate = m => !mirror.meshes.includes(m) && !m.metadata?.lampHalo && m.isEnabled() && m.isVisible
         && m.getTotalVertices() > 0 && !isReplacedByRenderBatch(scene, m) && m.getBoundingInfo().boundingSphere.radiusWorld >= minRadius
@@ -138,6 +145,8 @@ export function setupMirrorProbes(scene: Scene, groups: Map<PBRMaterial, Abstrac
   const observer: Observer<Scene> | null = scene.onBeforeRenderObservable.add(() => {
     const now = performance.now();
     if (now - start < FIRST_CAPTURE_DELAY) return;
+    // Without mirrors only the picks of the scene setup are left to release.
+    if (!mirrors.length) { scene.onBeforeRenderObservable.remove(observer); releasePickCache(scene); return; }
     if (!mirrors.some(m => m.probe)) refresh();
     // One capture at a time (it takes six frames).
     if (active) return;

@@ -23,7 +23,9 @@ jobs:
       - run: npm run privacy:check
       - run: npm run test:privacy
       - run: npm run typecheck
+      - run: npm run test:addon
       - run: npm run test:immich
+      - run: npm run test:kalo
       - run: npm run test:floorplan
       - run: npm run test:balcony
       - run: npm run test:coffee
@@ -57,7 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker run --rm -v "$PWD:/src:ro" alpine:3.20 sh /src/tools/ci/addon-nginx-check.sh
+      # The base image named in the Dockerfile, so this checks the nginx and Node that ship.
+      - run: |
+          image=$(sed -n 's/^FROM \(ghcr\.io[^ ]*\)$/\1/p' 3dash-addon/Dockerfile)
+          docker run --rm --entrypoint /bin/sh -v "$PWD:/src:ro" "${image:?}" /src/tools/ci/addon-nginx-check.sh
 
   screen-helper:
     runs-on: windows-latest

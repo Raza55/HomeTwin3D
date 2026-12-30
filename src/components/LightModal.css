@@ -238,6 +238,11 @@
   }
 }
 
+/* The lamp cannot be reached. */
+.light-modal .toggle-switch:disabled,
+.light-modal .modal-slider:disabled,
+.light-modal .modal-select:disabled { opacity: 0.4; cursor: not-allowed; }
+
 .modal-divider {
   height: 1px;
   background: var(--border);

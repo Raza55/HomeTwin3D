@@ -4,6 +4,7 @@ import { HashRouter } from 'react-router';
 import { registerSW } from 'virtual:pwa-register';
 import { isPhoneRoute, startSharedInstallation, watchSharedUpdates } from './services/sharedStore';
 import { reloadOnce, watchBuildUpdates } from './services/buildWatch';
+import { mayReload } from './services/reloadGuard';
 import { loadStartPage, startPath } from './services/startPage';
 import { getSetting } from './services/settingsStore';
 import './App.css';
@@ -82,7 +83,8 @@ void startSharedInstallation({
 
 if (import.meta.env.PROD) {
   // Auto-update the installed app when a new production version is available.
-  registerSW({ immediate: true });
+  const reload = () => { if (mayReload(0)) window.location.reload(); else setTimeout(reload, 5000); };
+  registerSW({ immediate: true, onNeedReload: reload });
 } else if ('serviceWorker' in navigator) {
   // A previously installed production worker can otherwise serve stale UI during development.
   const appScope = new URL(import.meta.env.BASE_URL, window.location.origin).href;

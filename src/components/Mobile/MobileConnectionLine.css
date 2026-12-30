@@ -1,0 +1,9 @@
+/* Thin line above the calendar and its dialogs (z-index 1500) while the connection is down. */
+.mobile-connection-line {
+  position: fixed; inset: 0 0 auto; z-index: 1501; margin: 0; pointer-events: none;
+  padding: env(safe-area-inset-top) 12px 0; text-align: center; font-size: 12px; line-height: 20px;
+  background: color-mix(in srgb, #cfaa75 30%, var(--bg, #101822));
+  /* Coming back to the app often needs a new socket: no flash when that takes only a moment. */
+  animation: mobile-connection-line-in .2s .7s backwards;
+}
+@keyframes mobile-connection-line-in { from { opacity: 0; } }

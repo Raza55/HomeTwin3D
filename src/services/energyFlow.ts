@@ -5,6 +5,7 @@
  * power sensors are read from Home Assistant at runtime.
  */
 import type { HAState } from '../types';
+import { registryList, type RegistrySource } from './haRegistry.ts';
 
 /** Filter layers of the energy view. */
 export type EnergyCategory = 'device' | 'blind' | 'light';
@@ -35,19 +36,17 @@ export interface EnergyRegistry {
   areas: { area_id: string; name: string }[];
 }
 
-interface Requester { request(message: Record<string, unknown>): Promise<unknown> }
-
-const asArray = <T>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
+type Requester = Pick<RegistrySource, 'request'>;
 
 /** Reads the energy dashboard and the registries (read-only). Empty without an energy dashboard. */
-export async function loadEnergyConsumers(ha: Requester, states: Record<string, HAState>): Promise<{ consumers: EnergyConsumer[]; registry: EnergyRegistry; prefs: EnergyPrefs }> {
+export async function loadEnergyConsumers(ha: RegistrySource, states: Record<string, HAState>): Promise<{ consumers: EnergyConsumer[]; registry: EnergyRegistry; prefs: EnergyPrefs }> {
   const [prefs, entities, devices, areas] = await Promise.all([
     ha.request({ type: 'energy/get_prefs' }).catch(() => ({})),
-    ha.request({ type: 'config/entity_registry/list' }).catch(() => []),
-    ha.request({ type: 'config/device_registry/list' }).catch(() => []),
-    ha.request({ type: 'config/area_registry/list' }).catch(() => []),
+    registryList<EntityEntry>(ha, 'entity').catch(() => []),
+    registryList<DeviceEntry>(ha, 'device').catch(() => []),
+    registryList<EnergyRegistry['areas'][number]>(ha, 'area').catch(() => []),
   ]);
-  const registry: EnergyRegistry = { entities: asArray(entities), devices: asArray(devices), areas: asArray(areas) };
+  const registry: EnergyRegistry = { entities, devices, areas };
   return { consumers: resolveConsumers((prefs ?? {}) as Prefs, registry, states), registry, prefs: (prefs ?? {}) as Prefs };
 }
 
@@ -179,14 +178,18 @@ export function periodStart(period: EnergyPeriod, now = new Date()): Date {
   return start;
 }
 
-/** Energy per statistic (kWh) since the start of the day, week or month, or over the last 3/6/12 months, from the recorder's statistics. */
+/**
+ * Energy per statistic (kWh) since the start of the day, week or month, or over the last 3/6/12 months,
+ * from the recorder's statistics. Without rows an id counts as 0; rejects when they cannot be read,
+ * so that a failed request never looks like no consumption.
+ */
 export async function energyInPeriod(ha: Requester, ids: string[], period: EnergyPeriod = 'day', now = new Date()): Promise<Record<string, number>> {
   if (!ids.length) return {};
   const midnight = periodStart(period, now);
   const rows = (start: Date, end: Date | undefined, step: 'day' | 'month') => ha.request({
     type: 'recorder/statistics_during_period', start_time: start.toISOString(), ...(end ? { end_time: end.toISOString() } : {}),
     statistic_ids: ids, period: step, types: ['change'], units: { energy: 'kWh' },
-  }).catch(() => ({})) as Promise<Record<string, { change?: number | null }[]>>;
+  }) as Promise<Record<string, { change?: number | null }[]>>;
   // Daily rows up to a month. Longer periods: monthly rows count whole calendar months,
   // so the partial first month comes from daily rows and the rest from monthly rows (fewer rows, same sum).
   const firstOfNext = new Date(midnight.getFullYear(), midnight.getMonth() + 1, 1);
@@ -197,6 +200,32 @@ export async function energyInPeriod(ha: Requester, ids: string[], period: Energ
   const today: Record<string, number> = {};
   for (const id of ids) today[id] = results.reduce((total, result) => total + (result?.[id] ?? []).reduce((sum, row) => sum + (Number(row.change) || 0), 0), 0);
   return today;
+}
+
+const USAGE_REFRESH_MS = 5 * 60 * 1000;
+const USAGE_RETRY_MS = 15 * 1000;
+/** Without a connection a read fails at once; one that fails later has kept Home Assistant busy. */
+const USAGE_SLOW_MS = 10 * 1000;
+
+/**
+ * Reads the energy of a period now and every 5 minutes until the returned function is called.
+ * A failed read is reported as null and repeated after 15 seconds. After a timeout Home Assistant
+ * still works on the old query, so the pause doubles each time, up to the normal 5 minutes.
+ */
+export function watchEnergy(ha: Requester, ids: string[], period: EnergyPeriod, report: (values: Record<string, number> | null) => void): () => void {
+  let ended = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let retry = USAGE_RETRY_MS;
+  const read = async () => {
+    const asked = Date.now();
+    const values = await energyInPeriod(ha, ids, period).catch(() => null);
+    if (ended) return;
+    retry = !values && Date.now() - asked >= USAGE_SLOW_MS ? Math.min(USAGE_REFRESH_MS, retry * 2) : USAGE_RETRY_MS;
+    report(values);
+    timer = setTimeout(read, values ? USAGE_REFRESH_MS : retry);
+  };
+  void read();
+  return () => { ended = true; clearTimeout(timer); };
 }
 
 /** Normalised words of a label for matching devices to model objects ("Kaffeemaschine" ~ "Kaffeemachine"). */

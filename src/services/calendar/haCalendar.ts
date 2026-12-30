@@ -5,7 +5,7 @@
  */
 import type { HALike } from '../haWebSocket';
 import { addDays, isoLocal, ymd } from './dates.ts';
-import { readRepeat } from './recurrence.ts';
+import { moveRule, readRepeat } from './recurrence.ts';
 
 export interface CalendarInfo {
   entityId: string;
@@ -109,6 +109,13 @@ export function canEditEvent(info: CalendarInfo | undefined, event: CalEvent): b
   return info.canUpdate || (info.canCreate && info.canDelete && !event.rrule && !event.recurrenceId);
 }
 
+/** All-day events are compared in calendar days, so a clock change is not a new length. */
+function sameLength(a: Pick<CalEvent, 'start' | 'end' | 'allDay'>, b: Pick<CalEvent, 'start' | 'end' | 'allDay'>): boolean {
+  if (a.allDay !== b.allDay) return false;
+  const length = (e: typeof a) => (e.end.getTime() - e.start.getTime()) / (e.allDay ? 86400000 : 60000);
+  return Math.round(length(a)) === Math.round(length(b));
+}
+
 interface HAStateLike { entity_id: string; attributes?: { friendly_name?: string; supported_features?: number } }
 
 function liveBackend(conn: HALike & { subscribe: NonNullable<HALike['subscribe']> }): CalendarBackend {
@@ -181,7 +188,21 @@ function liveBackend(conn: HALike & { subscribe: NonNullable<HALike['subscribe']
         await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid });
         return;
       }
-      await conn.request({ type: 'calendar/event/update', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope), event: toHaEvent(draft, event) });
+      const next = { ...draft, rrule: scope === 'future' ? moveRule(draft.rrule, event.start, draft.start) : draft.rrule };
+      if (event.rrule && event.recurrenceId && scope === 'future' && features & CREATE && features & DELETE
+        && (!next.rrule || (!sameLength(event, next) && !/(?:^|;)COUNT=/.test(next.rrule)))) {
+        // From this date on: Home Assistant's update keeps the old rule when none is sent and
+        // always keeps the old length. A new appointment (or series) replaces the rest of the
+        // series instead. Create first, as above. A counted series stays with the update,
+        // because only Home Assistant knows how many dates are left.
+        await conn.request({ type: 'calendar/event/create', entity_id: event.calendar, event: toHaEvent(next) });
+        await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope) });
+        return;
+      }
+      // An unchanged rule is left out: Home Assistant then counts the remaining dates of a
+      // limited series itself. From 2027.1 on it takes a sent COUNT as it is.
+      if (scope === 'future' && event.recurrenceId && next.rrule === event.rrule) next.rrule = undefined;
+      await conn.request({ type: 'calendar/event/update', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope), event: toHaEvent(next, event) });
     },
     async remove(event, scope) {
       await conn.request({ type: 'calendar/event/delete', entity_id: event.calendar, uid: event.uid, ...recurrence(event, scope) });

@@ -4,6 +4,8 @@ import { ArrowLeft, Check, Mic, Plus, RefreshCw, ShoppingCart, StopCircle, ListC
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useSimulationMode } from '../../contexts/SimulationModeContext';
 import { parseShoppingInput, shoppingSuggestions, type ShoppingItem } from '../../services/shopping';
+import { holdReload } from '../../services/reloadGuard';
+import { useModalDialog } from '../useModalDialog';
 import { useShopping } from './useShopping';
 import ShoppingGroups, { ShoppingCategoryIcon } from './ShoppingGroups';
 import ShoppingPictures from './ShoppingPictures';
@@ -19,13 +21,16 @@ interface Recognition {
 }
 type SpeechWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
 
-export default function ShoppingPage() {
+const stay = () => {};
+
+/** With `onClose` a full screen dialog above the living board, on the connection of the board; otherwise a page of its own. */
+export default function ShoppingPage({ onClose }: { onClose?: () => void }) {
   const fromMobile = new URLSearchParams(useLocation().search).get('from') === 'mobile';
   const { language } = useLanguage();
   const de = language.startsWith('de');
   const txt = (german: string, english: string) => de ? german : english;
   const { simulationMode } = useSimulationMode();
-  const data = useShopping(simulationMode, de);
+  const data = useShopping(simulationMode, de, !!onClose);
   const [draft, setDraft] = useState('');
   const [listening, setListening] = useState(false);
   const [speechError, setSpeechError] = useState('');
@@ -36,6 +41,7 @@ export default function ShoppingPage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>();
   const clearTimer = useRef<ReturnType<typeof setTimeout>>();
+  const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const recognition = useRef<Recognition | null>(null);
   const Speech = (window as SpeechWindow).SpeechRecognition ?? (window as SpeechWindow).webkitSpeechRecognition;
@@ -47,6 +53,24 @@ export default function ShoppingPage() {
     ? ['Milch', 'Brot', 'Eier', 'Butter', 'Äpfel', 'Bananen', 'Kaffee', 'Tomaten']
     : ['Milk', 'Bread', 'Eggs', 'Butter', 'Apples', 'Bananas', 'Coffee', 'Tomatoes'];
   const suggestions = shoppingSuggestions(data.history, data.items, parsed.length <= 1 ? draft : '', [...defaults, ...shoppingProducts.map(p => de ? p.de : p.en)]);
+
+  const drafted = !!draft.trim();
+  useEffect(() => drafted ? holdReload() : undefined, [drafted]);
+
+  useModalDialog(root, !!onClose, onClose ?? stay, { escape: false });
+  useEffect(() => {
+    if (!onClose) return;
+    // On the document: a tapped button that is disabled meanwhile leaves the focus on the body.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      // Typed text is not thrown away by the first Escape: that one leaves the input or clears the product search.
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && field.matches('textarea, [type=search]') && (field as HTMLInputElement).value.trim()) field.blur();
+      else onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [onClose]);
 
   useEffect(() => () => {
     const r = recognition.current;
@@ -96,21 +120,28 @@ export default function ShoppingPage() {
     setConfirmClear(false); setNotice(''); offerUndo(null);
     if (await data.removeCompleted()) setNotice(txt('Erledigte Artikel entfernt.', 'Completed items removed.'));
   }
-  async function submit(text: string, clear: boolean) {
-    if (!parseShoppingInput(text).length) return;
+  /** refocus: from the form, for the next item. Not after a suggestion, which would open the keyboard. */
+  async function submit(text: string, clear: boolean, refocus = false) {
+    if (!data.canAdd || !parseShoppingInput(text).length) return;
     setNotice(''); offerUndo(null);
-    if (await data.add(text)) {
-      if (clear) setDraft('');
-      setNotice(txt('Auf der Liste.', 'On your list.'));
-      input.current?.focus();
-    }
+    // The field empties before the wait, so the next item can be typed meanwhile, and gets the
+    // focus within the tap: only then does a phone keep its keyboard open.
+    const sent = draft;
+    if (clear) setDraft('');
+    if (refocus) input.current?.focus();
+    if (await data.add(text)) setNotice(txt('Auf der Liste.', 'On your list.'));
+    else if (clear) setDraft(typed => typed.trim() ? `${sent}, ${typed}` : sent);
   }
 
-  return <main className={`shopping-page${shoppingMode ? ' shopping-mode' : ''}`}>
+  const Page = onClose ? 'div' : 'main';
+  const back = <ArrowLeft size={22} />;
+  return <Page ref={root} className={`shopping-page${shoppingMode ? ' shopping-mode' : ''}`}
+    {...(onClose ? { role: 'dialog', 'aria-modal': true, 'aria-label': txt('Einkaufsliste', 'Shopping list') } : {})}>
     <div className="shopping-shell">
       <ShoppingPictures enabled={!simulationMode}>
       <header className="shopping-header">
-        <Link to={fromMobile ? '/mobile' : '/'} className="shopping-back" aria-label={fromMobile ? txt('Zur Startseite', 'Back to start') : txt('Zurück zum Board', 'Back to board')}><ArrowLeft size={22} /></Link>
+        {onClose ? <button type="button" className="shopping-back" onClick={onClose} aria-label={txt('Zurück zum Board', 'Back to board')}>{back}</button>
+          : <Link to={fromMobile ? '/mobile' : '/'} className="shopping-back" aria-label={fromMobile ? txt('Zur Startseite', 'Back to start') : txt('Zurück zum Board', 'Back to board')}>{back}</Link>}
         <div><div className="shopping-eyebrow">HOMETWIN3D</div><h1><ShoppingCart size={25} /> {txt('Einkaufsliste', 'Shopping list')}</h1></div>
         <button type="button" disabled={data.busy || listening || (!data.local && !data.connected)} onClick={() => void data.refresh()} aria-label={txt('Liste aktualisieren', 'Refresh list')}><RefreshCw size={21} /></button>
       </header>
@@ -137,11 +168,11 @@ export default function ShoppingPage() {
         <p className="shopping-sync" role="status">{data.local ? txt('Lokal gespeichert · kein Google-Abgleich', 'Saved locally · no Google sync') : data.connected && data.loaded ? txt('Mit Home Assistant verbunden', 'Connected to Home Assistant') : txt('Offline / wird geladen · gespeicherter Stand', 'Offline / loading · saved items')}</p>
       </section>
 
-      <form className="shopping-compose" onSubmit={e => { e.preventDefault(); void submit(draft, true); }}>
+      <form className="shopping-compose" onSubmit={e => { e.preventDefault(); void submit(draft, true, true); }}>
         <label htmlFor="shopping-input">{txt('Was fehlt noch?', 'What do you need?')}</label>
-        <textarea id="shopping-input" ref={input} value={draft} rows={2} maxLength={2000} disabled={data.busy}
+        <textarea id="shopping-input" ref={input} value={draft} rows={2} maxLength={2000} aria-busy={data.busy}
           placeholder={txt('z. B. Milch, Brot, 6 Eier', 'e.g. milk, bread, 6 eggs')}
-          onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!data.busy && !listening) void submit(draft, true); } }} />
+          onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!data.busy && !listening) void submit(draft, true, true); } }} />
         <div className="shopping-compose-actions">
           <button type="button" onClick={dictate} disabled={data.busy} aria-pressed={listening} aria-label={listening ? txt('Diktat stoppen', 'Stop dictation') : txt('Spracheingabe', 'Voice input')}>
             {listening ? <StopCircle size={20} /> : <Mic size={20} />}{listening ? txt('Stopp', 'Stop') : txt('Diktieren', 'Dictate')}
@@ -196,5 +227,5 @@ export default function ShoppingPage() {
       </details>
       </ShoppingPictures>
     </div>
-  </main>;
+  </Page>;
 }

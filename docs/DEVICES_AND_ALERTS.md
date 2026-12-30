@@ -53,8 +53,8 @@ abschalten und ein späteres Öffnen der Tür nicht mehr melden.
 
 Ein IT-Objekt (`ha_it`) fasst mehrere Geräte zusammen, jeweils mit Hauptschalter, Status-, Messwert- und Aktions-Entities
 (z. B. Neustart, Schlafen, Herunterfahren über MQTT-Buttons). Das Stiftsymbol öffnet dafür einen eigenen Editor.
-Systemaktionen verlangen eine Bestätigung und sind gesperrt, solange der PC aus oder nicht erreichbar ist. Bildschirm- und
-LED-Materialien des Modells können dem Einschaltzustand folgen.
+Systemaktionen und das Ausschalten am Hauptschalter verlangen eine Bestätigung. Systemaktionen sind gesperrt, solange der PC
+aus oder nicht erreichbar ist. Bildschirm- und LED-Materialien des Modells können dem Einschaltzustand folgen.
 
 ### Kamerabild auf dem Modellmonitor
 
@@ -84,7 +84,9 @@ Ein Leckmarker erscheint, sobald ein zugeordneter Wassersensor `on` meldet und H
 sichtbar. Unterstützt sind zwei Sensoren mit festen Ankern: an der Waschmaschine (Objekt mit `ha_appliance = washer`) und an
 der Spüle (Objekt namens `Spuelschwamm`). Die Entities sind Beispielwerte, die man über die
 [Installationswerte](../PROJECT_STATUS.md#installationswerte-beispiel-entities-umlenken) auf die eigenen Sensoren umlenkt. Ein
-fehlender Marker bei Verbindungsverlust bedeutet nicht, dass kein Leck vorliegt.
+fehlender Marker bei Verbindungsverlust bedeutet nicht, dass kein Leck vorliegt. Wasser, Rauch, Gas und andere Sicherheitssensoren, die seit mindestens zehn
+Minuten nicht erreichbar sind, stehen im Hausstatus unter „Sicherheitssensoren ohne Verbindung“. Die Hausanzeige bleibt
+dabei unverändert.
 
 ## Batteriewarnungen
 

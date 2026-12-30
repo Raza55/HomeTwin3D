@@ -17,6 +17,8 @@
   /* At least 4.5:1 for small secondary text on --surface and --bg. */
   --muted:     #8b9bb0;
   --accent:    #38bdf8;
+  /* Readable text on --accent (follows a chosen accent, see utils/onAccent.ts). */
+  --on-accent: #06121c;
   --accent-dim:#0f3a52;
   --green:     #4ade80;
   --yellow:    #fbbf24;
@@ -41,6 +43,7 @@
   --text:      #1e293b;
   --muted:     #64748b;
   --accent:    #0284c7;
+  --on-accent: #ffffff;
   --accent-dim:#dbeafe;
   --green:     #16a34a;
   --yellow:    #ca8a04;

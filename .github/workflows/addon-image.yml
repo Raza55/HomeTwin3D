@@ -49,7 +49,6 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: true
           build-args: |
-            BUILD_ARCH=${{ matrix.arch }}
             BUILD_VERSION=${{ steps.version.outputs.version }}
             SOURCE_REF=${{ github.sha }}
           labels: |

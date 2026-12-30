@@ -39,6 +39,19 @@ export function itCommand(action: ITAction, device: ITDevice, states: Record<str
   if (!itActionAvailable(action, device, states, connected)) return null;
   return { domain: action.kind === 'button' ? 'button' : 'switch', service: action.kind === 'button' ? 'press' : states[action.entityId].state === 'on' ? 'turn_off' : 'turn_on', entityId: action.entityId };
 }
+/** Buttons (sleep, shut down) and cutting the power of a running device ask first; switching on does not. */
+export const itNeedsConfirmation = (action: ITAction, states: Record<string, HAState>) =>
+  action.kind === 'button' || (action.kind === 'toggle' && states[action.entityId]?.state === 'on');
+/**
+ * Long press on a PC: sleep when on, main switch on or wake when off; nothing while the state is unknown.
+ * It runs without a question, so a PC that is off with its main switch on must not lose its power.
+ */
+export function itPrimaryAction(device: ITDevice, states: Record<string, HAState>, connected: boolean): ITAction | null {
+  const status = itStatus(device, states, connected);
+  const action = status === 'on' ? device.actions.find(a => a.kind === 'button' && /schlaf|ruhe|hibern|sleep|standby/i.test(a.label))
+    : status === 'off' ? device.actions.find(a => a.kind === 'wake' || (a.kind === 'toggle' && states[a.entityId]?.state === 'off')) : undefined;
+  return action && itActionAvailable(action, device, states, connected) ? action : null;
+}
 export function validateIT(config: ITConfig): void {
   const entity = (v: unknown, domains: string) => typeof v === 'string' && (!v || new RegExp(`^(${domains})\\.[a-z0-9_]+$`).test(v));
   if (!config || !['pc','rack'].includes(config.kind) || !Array.isArray(config.devices) || !config.devices.length || config.devices.length > 16) throw Error('Ungültige IT-Geräte');

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { getSetting } from '../../services/settingsStore';
+import { isLoginPaused } from '../../services/haWebSocket';
 import type { CalendarPrefs } from '../../services/calendar/prefs';
 
 export function useImmichPictures(enabled: boolean, seconds: number) {
@@ -12,6 +13,11 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
     if (!enabled) { setPhoto(undefined); setError(''); setAlbum(''); return; }
     setPhoto(undefined); setAlbum(''); setError('');
     let stopped = false, busy = false, previousId = '', currentUrl = '';
+    // A rejected token stays rejected: asking again on every return to the page only adds
+    // failed logins to HA's ban counter. The reload button starts a new run.
+    let rejected = false;
+    // The page's own login was refused: no request until that pause ends, then the pictures return by themselves.
+    const paused = () => isLoginPaused(getSetting('connection').haSettings);
     // Album name and count only label the settings: ask once per run (reload() starts a new one).
     let info: { albumName?: unknown } | null = null;
     let timer: ReturnType<typeof setTimeout>;
@@ -19,7 +25,7 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
     const request = async (path: string) => {
       const connection = getSetting('connection');
       const token = connection.mode === 'live' ? connection.haSettings.token : '';
-      if (!token) throw Error('authentication');
+      if (!token || paused()) throw Error('authentication');
       const response = await fetch(new URL('api/immich/' + path, new URL(import.meta.env.BASE_URL, window.location.href)), {
         headers: { 'X-HomeTwin-HA-Authorization': `Bearer ${token}` }, cache: 'no-store', redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]),
       });
@@ -58,7 +64,8 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
       } catch (e) {
         if (!stopped) {
           const message = e instanceof Error ? e.message : 'unavailable';
-          retry = !['authentication', 'not_configured'].includes(message);
+          rejected = message === 'authentication' && !paused();
+          retry = !rejected && message !== 'not_configured';
           clear(); setPhoto(undefined); setError(message);
         }
       } finally {
@@ -66,7 +73,7 @@ export function useImmichPictures(enabled: boolean, seconds: number) {
         if (!stopped && retry) timer = setTimeout(() => void load(), Math.max(10, Number(seconds) || 30) * 1000);
       }
     };
-    const visibility = () => { clearTimeout(timer); if (!document.hidden) void load(); };
+    const visibility = () => { clearTimeout(timer); if (!document.hidden && !rejected) void load(); };
     document.addEventListener('visibilitychange', visibility);
     void load();
     return () => { stopped = true; controller.abort(); clearTimeout(timer); clear(); document.removeEventListener('visibilitychange', visibility); };

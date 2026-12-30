@@ -1,0 +1,43 @@
+# Texts of the add-on options in Home Assistant (keys as in config.yaml).
+configuration:
+  write_pin:
+    name: "Schreib PIN"
+    description: "Nur Browser mit dieser PIN ändern die gemeinsame Version. 4 bis 64 Zeichen: Buchstaben ohne Umlaute, Ziffern, Punkt, Unterstrich, Minus. Besser mindestens 6. Ohne PIN ist die gemeinsame Version nur lesbar."
+  calendar_api_token:
+    name: "Kalender API: Schlüssel"
+    description: "Schaltet die Kalender API ein, mindestens 16 Zeichen. Der Schlüssel erlaubt Lesen und Schreiben aller Kalender, also wie ein Passwort behandeln."
+  calendar_feed_token:
+    name: "Kalender Abo: Schlüssel"
+    description: "Schaltet das Abo für Google, Apple und Outlook ein (nur Lesen), mindestens 16 Zeichen. Wer den Link mit dem Schlüssel kennt, sieht die Termine."
+  calendar_api_default:
+    name: "Kalender API: Standardkalender"
+    description: "Kalender für Anfragen, die keinen nennen, zum Beispiel calendar.family. Leer gilt der erste, in den geschrieben werden kann."
+  immich_url:
+    name: "Immich: Adresse"
+    description: "Zum Beispiel https://photos.example.com, mit oder ohne /api."
+  immich_api_key:
+    name: "Immich: API Schlüssel"
+    description: "Schlüssel mit den Rechten album.read, asset.read und asset.view. Er bleibt im Add-on."
+  immich_album_id:
+    name: "Immich: Album"
+    description: "Die UUID aus der Adresse des Albums (/albums/<UUID>), nicht der Titel und kein Freigabelink."
+  kalo_username:
+    name: "KALO: Benutzername"
+    description: "Anmeldung im KALO Bewohnerportal (meine.kalo.de)."
+  kalo_password:
+    name: "KALO: Passwort"
+    description: "Passwort des Bewohnerportals. Es bleibt im Add-on."
+  kalo_resident_id:
+    name: "KALO: Bewohner"
+    description: "UUID nach /residents/ in den Adressen von api.kalo.de. Wo sie stehen, beschreibt die Dokumentation."
+  kalo_billing_unit:
+    name: "KALO: Abrechnungseinheit"
+    description: "Nummer nach /billing-units/."
+  kalo_occupancy_id:
+    name: "KALO: Nutzung"
+    description: "UUID nach /occupancies/."
+  kalo_residential_unit:
+    name: "KALO: Wohneinheit"
+    description: "Nummer nach /residential-units/. Leer gilt 8."
+network:
+  8099/tcp: "Weboberfläche. Ist der Port auf dem Host schon belegt, einen freien eintragen, zum Beispiel 8199."

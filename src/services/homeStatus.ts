@@ -3,6 +3,9 @@ import type { HAState } from '../types';
 export type HomeStatus = 'home' | 'away' | 'warning' | 'unknown';
 
 const WARNING_CLASSES = new Set(['problem', 'safety', 'smoke', 'gas', 'moisture', 'carbon_monoxide', 'battery', 'tamper']);
+const SAFETY_CLASSES = new Set(['moisture', 'smoke', 'gas', 'carbon_monoxide', 'safety']);
+/** Shorter gaps are normal: a restart of Home Assistant, a new battery. */
+const SENSOR_OFFLINE_MS = 10 * 60_000;
 let qnapStatusEntities = new Set<string>();
 let companionAppEntities = new Set<string>();
 
@@ -40,11 +43,28 @@ export function homeWarnings(states: Record<string, HAState>) {
   }).sort((a, b) => a.label.localeCompare(b.label));
 }
 
+const safetySensorOffline = (state: HAState): boolean => state.state === 'unavailable'
+  && state.entity_id.startsWith('binary_sensor.') && SAFETY_CLASSES.has(String(state.attributes.device_class));
+
+/**
+ * Water, smoke and gas sensors without a connection: they raise no warning, but they
+ * could not report a leak or a fire either. No alarm, so the home indicator ignores them.
+ */
+export function offlineSafetySensors(states: Record<string, HAState>, now = Date.now()) {
+  return Object.values(states).flatMap(state => {
+    if (!safetySensorOffline(state)) return [];
+    const since = Date.parse(state.last_changed ?? '');
+    // Without a time the outage may be a long one: list the sensor rather than hide it.
+    if (now - since < SENSOR_OFFLINE_MS) return [];
+    return [{ entityId: state.entity_id, label: String(state.attributes.friendly_name || state.entity_id), since: Number.isFinite(since) ? since : undefined }];
+  }).sort((a, b) => a.label.localeCompare(b.label));
+}
+
 const hasWarning = (state: HAState): boolean => homeWarningKind(state) !== undefined;
 
-/** Used before and after updates so clearing the final warning also refreshes the logo. */
+/** Used before and after updates so clearing the final warning also refreshes the logo and an open list. */
 export function affectsHomeStatus(state: HAState): boolean {
-  return state.entity_id.startsWith('person.') || state.entity_id === 'zone.home' || hasWarning(state);
+  return state.entity_id.startsWith('person.') || state.entity_id === 'zone.home' || hasWarning(state) || safetySensorOffline(state);
 }
 
 export function summarizeHomeStatus(states: Record<string, HAState>): HomeStatus {

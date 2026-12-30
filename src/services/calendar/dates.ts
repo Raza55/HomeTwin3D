@@ -51,6 +51,12 @@ export function isoWeek(date: Date): number {
   return 1 + Math.round(((thursday.getTime() - firstThursday.getTime()) / 86400000 - 3 + ((firstThursday.getDay() + 6) % 7)) / 7);
 }
 
+/** Last day of an appointment that moves from `date` to `next`: its length in days stays. */
+export function movedEnd(date: string, endDate: string, next: string): string {
+  const days = Math.max(0, Math.round((parseYmd(endDate).getTime() - parseYmd(date).getTime()) / 86400000));
+  return ymd(addDays(parseYmd(next), days));
+}
+
 /** 42 days (6 weeks) starting on the Monday on or before the 1st of the month. */
 export function monthGrid(year: number, month: number): Date[] {
   const first = startOfWeek(new Date(year, month, 1));

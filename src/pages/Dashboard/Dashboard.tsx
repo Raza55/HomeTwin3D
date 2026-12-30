@@ -24,7 +24,7 @@ import DoorStatus, { type HaDoorClicks } from '../../components/DoorStatus';
 import DoorMarkers from '../../components/DoorMarkers';
 import VacuumTracker from '../../components/VacuumTracker';
 import VacuumMarkers from '../../components/VacuumMarkers';
-import { lazy, Suspense, useRef, useEffect, useState, useCallback } from 'react';
+import { lazy, Suspense, useRef, useEffect, useState, useCallback, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { Blinds, Crosshair, DoorOpen, Fan, Flame, Footprints, Lightbulb, Move3d, Orbit, Image as ImageIcon, Tv, WashingMachine, Zap } from 'lucide-react';
 import { MarkerCategoryScope } from '../../components/useMapMarkers';
@@ -36,7 +36,7 @@ import { CubicEase, EasingFunction } from '@babylonjs/core/Animations/easing.js'
 import { Camera } from '@babylonjs/core/Cameras/camera.js';
 import type { PickingInfo } from '@babylonjs/core/Collisions/pickingInfo.js';
 import type { IPointerEvent } from '@babylonjs/core/Events/deviceInputEvents.js';
-import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
+import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
@@ -52,11 +52,13 @@ import { batchStaticRendering } from '../../babylon/RenderBatch';
 import { isDisabledForDebug } from '../../babylon/DebugFlags';
 import { setupGlowOccluders } from '../../babylon/GlowOccluder';
 import { invalidateShadowsNear } from '../../babylon/ShadowRange';
+import { rebatchSunShadows } from '../../babylon/ShadowCasterBatch';
 import { loadModel, createShadowWalls, setTexturesEnabled, setSketchAppearance } from '../../babylon/ModelLoader';
 import { disposeImportedObject, loadImportedObject, type ImportedObjectLoadResult } from '../../babylon/ImportedObjectLoader';
 import { createEdgeOutline, type EdgeOutlineControls } from '../../babylon/EdgeOutline';
 import {
   createLightMesh,
+  createPointShadowGen,
   removeLightMesh,
   freezePointLightShadows,
   setLightTouchZoneHovered,
@@ -85,11 +87,14 @@ import { SceneLoaderFlags } from '@babylonjs/core/Loading/sceneLoaderFlags.js';
 import ModelLoadOverlay from '../../components/ModelLoadOverlay';
 import { bindFloorplanMeshes } from '../../babylon/FloorplanBindings';
 import { applyFloorplanLightState, configureFloorplanShadows, configureFloorplanLightInfluence, createLightVariantPrewarmer, createShadowMapPrewarmer, enableClusteredFloorplanLights, individualFloorplanLights, invalidateFloorplanShadows, prewarmFloorplanShadowShaders } from '../../babylon/FloorplanLighting';
+import { nearestAngle } from '../../services/cameraAngles';
 import { setEntityCache } from '../../services/entityCache';
 import { getSetting, updateSettings, DEFAULT_CAMERA_SENSITIVITY, type CameraSensitivity, type HomeViewPose } from '../../services/settingsStore';
 import { HAConnection, type HAConnectionStatus, type HALike, setActiveHAConnection, runCommand } from '../../services/haWebSocket';
+import { invalidateRegistries, registryList } from '../../services/haRegistry';
 import { whiteChannelServiceData } from '../../utils/lightWhiteChannel';
 import CommandNotice from '../../components/CommandNotice';
+import { useBackButton } from '../../components/useBackButton';
 import { DemoHAConnection } from '../../services/demoHAConnection';
 import { useDemoMode } from '../../contexts/DemoModeContext';
 import DayDemoOverlay from '../../components/DayDemo/DayDemoOverlay';
@@ -135,6 +140,7 @@ const SettingsModal = lazy(() => import('../../components/SettingsModal'));
 const DebugPanel = lazy(() => import('../../components/DebugPanel'));
 const EnergyFlowView = lazy(() => import('../../components/EnergyFlow/EnergyFlowView'));
 const CalendarView = lazy(() => import('../../components/Calendar/CalendarView'));
+const ShoppingPage = lazy(() => import('../../components/Shopping/ShoppingPage'));
 const KaloPanel = lazy(() => import('../../components/Kalo/KaloPanel'));
 const GuidedTour = lazy(() => import('../../components/GuidedTour/GuidedTour'));
 
@@ -187,6 +193,19 @@ function collectEntityIds(config: AppConfig | null): Set<string> {
   };
   visit(config);
   return ids;
+}
+
+/**
+ * Pauses the 3D picture while an opaque full screen page lies above it. Put it beside the
+ * page inside the same Suspense: it mounts only once the page is really on screen.
+ */
+function BoardCover({ context }: { context: RefObject<SceneContext | null> }) {
+  useEffect(() => {
+    const board = context.current;
+    board?.setCovered(true);
+    return () => board?.setCovered(false);
+  }, [context]);
+  return null;
 }
 
 export default function Dashboard() {
@@ -253,6 +272,8 @@ export default function Dashboard() {
   const closeHomeWarnings = useCallback(() => setHomeWarningsOpen(false), []);
   const [haSettingsVersion, setHaSettingsVersion] = useState(0);
   const [modelStatus, setModelStatus] = useState('loading');
+  // The graphics context is gone and automatic reloads are used up (see ContextLossRecovery.ts).
+  const [graphicsLost, setGraphicsLost] = useState(false);
   // Shown in ModelLoadOverlay until the scene is ready.
   const [modelProgress, setModelProgress] = useState<{ phase: 'download' | 'loading'; percent: number | null }>({ phase: 'loading', percent: null });
   const [modelStatusColor, setModelStatusColor] = useState<string | undefined>(undefined);
@@ -334,6 +355,9 @@ export default function Dashboard() {
   const [homeViewSetting, setHomeViewSetting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [shoppingOpen, setShoppingOpen] = useState(false);
+  const closeShopping = useCallback(() => setShoppingOpen(false), []);
+  useBackButton(shoppingOpen, closeShopping);
   const [kaloOpen, setKaloOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
   useEffect(() => { if (settingsOpen) setSettingsMounted(true); }, [settingsOpen]);
@@ -457,6 +481,9 @@ export default function Dashboard() {
   // Once connected, the energy view stays open through short reconnects instead of dropping to the bare sketch.
   const [haSeen, setHaSeen] = useState(false);
   useEffect(() => { if (haStatus === 'connected') setHaSeen(true); }, [haStatus]);
+  // Only the real Home Assistant counts here: the demo adapters report 'connected', too.
+  const [liveSeen, setLiveSeen] = useState(false);
+  const connectionLost = liveSeen && !demoMode && !simulationMode && !dayDemo && haStatus !== 'connected';
   const energyStates = useCallback(() => lastStatesRef.current, []);
   const energyLampPoint = useCallback((entityId: string) => meshMapRef.current[entityId]?.bulb?.getAbsolutePosition().clone() ?? null, []);
   const energyDisplays = useCallback(() => Object.values(displayMeshMapRef.current).map(entry => ({ config: entry.config, plane: entry.plane })), []);
@@ -568,17 +595,9 @@ export default function Dashboard() {
         configureFloorplanShadows(entry.floorplanRig, casters, res);
         continue;
       }
-      if (!entry.shadowGen) continue;
-      const light = entry.shadowGen.getLight();
-      entry.shadowGen.dispose();
-      if (res === 0) { entry.shadowGen = undefined; continue; }
-      const sg = new ShadowGenerator(res, light);
-      sg.usePercentageCloserFiltering = true;
-      sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-      sg.bias = 0;
-      sg.normalBias = 0.05;
-      for (const mesh of casters) sg.addShadowCaster(mesh, false);
-      entry.shadowGen = sg;
+      if (!entry.shadowLight) continue;
+      entry.shadowGen?.dispose();
+      entry.shadowGen = res === 0 ? undefined : createPointShadowGen(entry.shadowLight, casters, res);
     }
     // Re-freeze shadow maps
     freezePointLightShadows(meshMapRef.current);
@@ -676,7 +695,8 @@ export default function Dashboard() {
       const loc = configRef.current?.location;
       if (loc) {
         const updatedLocation = systemLocationWithNorthOffset(degrees);
-        if (configRef.current) configRef.current.location = updatedLocation;
+        // Keep the position Home Assistant reported; only the compass changed.
+        if (configRef.current) configRef.current.location = { ...loc, northOffset: degrees };
         try { updateConfig({ location: updatedLocation }); } catch (err) {
           console.warn('[Config] Failed to save north offset:', err);
         }
@@ -690,6 +710,9 @@ export default function Dashboard() {
     if (!scene || !modelMeshesRef.current.length) return;
     batchStaticRendering(scene, modelMeshesRef.current,
       individualFloorplanLights(Object.values(meshMapRef.current)));
+    // Changed materials dissolved the merged sun shadow casters as well.
+    const sunShadows = sceneCtxRef.current?.sunLight.getShadowGenerator();
+    if (sunShadows) rebatchSunShadows(sunShadows as ShadowGenerator);
   }, []);
 
   const handleEdgeModeChange = useCallback((mode: 'classic' | 'enhanced') => {
@@ -1008,7 +1031,11 @@ export default function Dashboard() {
     let weatherIntervalRef: ReturnType<typeof setInterval> | null = null;
     let prewarmTimerRef: ReturnType<typeof setInterval> | null = null;
     // WebGL starts synchronously as before; WebGPU (opt-in) needs an async engine start.
-    const sceneOptions = { enableGlow: !isDisabledForDebug('glow') };
+    const sceneOptions = {
+      enableGlow: !isDisabledForDebug('glow'),
+      onGraphicsLost: () => setGraphicsLost(true),
+      onGraphicsRestored: () => setGraphicsLost(false),
+    };
     let ctx: SceneContext;
     let ctxPromise: Promise<SceneContext>;
     if (prefersWebGPU()) {
@@ -1694,7 +1721,11 @@ export default function Dashboard() {
     const callbacks = {
       onStatusChanged: (status: HAConnectionStatus) => {
         setHaStatus(status);
+        // Registry changes during the interruption went unnoticed. The markers below read the
+        // lists again as soon as they see the new status, so this comes first.
+        if(status==='connected' && haRef.current) invalidateRegistries(haRef.current);
         if(status==='connected' && !demoMode && !simulationMode && !dayDemo) {
+          setLiveSeen(true);
           const connection=haRef.current;
           void connection?.request({type:'get_config'}).then(raw=>{
             if(haRef.current!==connection)return;
@@ -1806,10 +1837,10 @@ export default function Dashboard() {
         // Consumers keyed on the entity signal (doors, vacuum, markers) must see the new
         // snapshot: broadcast after the render below commits (see snapshotSignalRef).
         snapshotSignalRef.current = true;
-        setHomeStatusRegistry([]);
+        // The previous list stays valid until the new one arrives; without it, phone batteries flash as warnings.
         const statusConnection = haRef.current;
-        void statusConnection?.request({ type: 'config/entity_registry/list' }).then(entries => {
-          if (haRef.current !== statusConnection || !Array.isArray(entries)) return;
+        if (statusConnection) void registryList<Parameters<typeof setHomeStatusRegistry>[0][number]>(statusConnection, 'entity').then(entries => {
+          if (haRef.current !== statusConnection) return;
           setHomeStatusRegistry(entries);
           setHomeStatus(summarizeHomeStatus(lastStatesRef.current));
           refreshQuickStates(n => n + 1);
@@ -1890,9 +1921,13 @@ export default function Dashboard() {
       if (connection?.verify) connection.verify(); else connection?.forceReconnect();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    // The network itself changed: start a fresh socket, as the mobile pages do.
+    const onOnline = () => haRef.current?.forceReconnect();
+    window.addEventListener('online', onOnline);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
       if (offlineTimer) { clearTimeout(offlineTimer); offlineTimer = null; }
       haRef.current?.dispose();
       haRef.current = null;
@@ -2313,14 +2348,9 @@ export default function Dashboard() {
   const handleColorTemp = useCallback((entityId: string, colorTempKelvin: number) =>
     lampCommand(entityId, 'turn_on', { color_temp_kelvin: colorTempKelvin }), [lampCommand]);
 
-  const handleColor = useCallback(
-    (entityId: string, color: { r: number; g: number; b: number }, brightness: number, hsColor?: { h: number; s: number }) =>
-      lampCommand(entityId, 'turn_on', {
-        ...(hsColor ? { hs_color: [hsColor.h, hsColor.s] } : { rgb_color: [color.r, color.g, color.b] }),
-        brightness,
-      }),
-    [lampCommand],
-  );
+  // Without a brightness: Home Assistant keeps the level, also for a lamp that is still off.
+  const handleColor = useCallback((entityId: string, hue: number, saturation: number) =>
+    lampCommand(entityId, 'turn_on', { hs_color: [hue, saturation] }), [lampCommand]);
 
   const handleWhiteChannel = useCallback((entityId: string, white: number) =>
     lampCommand(entityId, 'turn_on', whiteChannelServiceData(lastStatesRef.current[entityId]?.attributes, white)), [lampCommand]);
@@ -2415,7 +2445,8 @@ export default function Dashboard() {
 
     const saved = getSetting('controls').homeView ?? configRef.current?.homeView ?? null;
     const targetRadius = saved ? saved.radius : computeIdealRadius();
-    const targetAlpha = saved ? saved.alpha : Tools.ToRadians(270);
+    // Before the check below: home after some full turns is still home.
+    const targetAlpha = nearestAngle(saved ? saved.alpha : Tools.ToRadians(270), camera.alpha);
     const targetBeta = saved ? saved.beta : Tools.ToRadians(0.5);
     const targetPos = saved
       ? new Vector3(saved.target.x, saved.target.y, saved.target.z)
@@ -2457,6 +2488,8 @@ export default function Dashboard() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (matchingRef.current) return;
+      // These cover the board and handle their own keys.
+      if (calendarOpen || shoppingOpen || homeWarningsOpen || kaloOpen) return;
       // Skip shortcuts when typing in an input
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable) return;
@@ -2469,6 +2502,7 @@ export default function Dashboard() {
         return;
       }
 
+      const within = (selector: string) => !!(e.target as Element | null)?.closest?.(selector);
       if (e.key === 'Escape') {
         if (homeViewSetting) setHomeViewSetting(false);
         else if (settingsOpen) setSettingsOpen(false);
@@ -2477,9 +2511,14 @@ export default function Dashboard() {
         else if (displayModalVisible) handleDisplayModalClose();
         else handleModalClose();
       } else if (e.key === ' ' && !settingsOpen && !modalVisible && !remoteModalVisible && !blindModalVisible && !displayModalVisible) {
+        // The space bar presses a focused control. While the home view is being set it confirms:
+        // the focus is then still on the button that closed the settings.
+        if (within(homeViewSetting ? '.home-view-overlay' : 'button, a, summary, [role=button], [role=dialog]')) return;
         e.preventDefault();
         if (homeViewSetting) saveHomeView();
         else resetView();
+      } else if (within('[role=dialog]')) {
+        return;
       } else if (e.key === 'd') {
         setDebugOpen(v => !v);
       } else if (e.key === 's') {
@@ -2488,7 +2527,7 @@ export default function Dashboard() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [handleModalClose, handleRemoteModalClose, handleBlindModalClose, handleDisplayModalClose, settingsOpen, modalVisible, remoteModalVisible, blindModalVisible, displayModalVisible, resetView, navigate, homeViewSetting, saveHomeView, changeNavigationMode]);
+  }, [handleModalClose, handleRemoteModalClose, handleBlindModalClose, handleDisplayModalClose, settingsOpen, modalVisible, remoteModalVisible, blindModalVisible, displayModalVisible, resetView, navigate, homeViewSetting, saveHomeView, changeNavigationMode, calendarOpen, shoppingOpen, homeWarningsOpen, kaloOpen]);
 
   // 3-finger touch to reset view (mobile)
   useEffect(() => {
@@ -2565,7 +2604,10 @@ export default function Dashboard() {
     <div className="dashboard-wrapper">
       <div className="dashboard">
         <canvas ref={canvasRef} tabIndex={0} aria-label="3D-Wohnung" onPointerLeave={leaveQuick} onWheel={closeQuick} />
-        {modelStatus === 'failed'
+        {graphicsLost
+          // Reloading only the model would build a new engine on the same lost canvas.
+          ? <ModelLoadOverlay phase="graphics" onRetry={() => window.location.reload()} />
+          : modelStatus === 'failed'
           ? <ModelLoadOverlay phase="failed" onRetry={handleReloadModel} onSettings={() => setSettingsOpen(true)} />
           : !sceneReady && <ModelLoadOverlay phase={modelProgress.phase} percent={modelProgress.percent} />}
         {!matchingOpen && sceneReady && sceneCtxRef.current && configRef.current && <MarkerCategoryScope value="light"><LightClusterMarkers scene={sceneCtxRef.current.scene} config={configRef.current} meshes={meshMapRef.current} states={lastStatesRef.current} onOpen={showQuick} onLeave={leaveQuick} onAssign={id=>{closeQuick();setMatchingCategory(configRef.current?.model?.floorplan?.objects.find(o=>o.id===id)?.domain==='light'?'light':'other');setMatchingObjectId(id);setMatchingOpen(true);}}/></MarkerCategoryScope>}
@@ -2580,7 +2622,8 @@ export default function Dashboard() {
           onHomeStatus={() => setHomeWarningsOpen(true)}
           homeStatus={haStatus === 'connected' ? homeStatus : haStatus === 'connecting' ? 'unknown' : 'warning'}
           onSettings={() => setSettingsOpen(true)}
-          onShopping={dayDemoController ? undefined : () => navigate('/shopping')}
+          // The board connects only once its model is there. Until then, or without one, the page brings its own connection.
+          onShopping={dayDemoController ? undefined : () => sceneReady ? setShoppingOpen(true) : navigate('/shopping')}
           onCalendar={dayDemoController ? undefined : () => setCalendarOpen(true)}
           latitude={(configRef.current?.location.latitude ?? SYSTEM_LOCATION.latitude)}
           longitude={(configRef.current?.location.longitude ?? SYSTEM_LOCATION.longitude)}
@@ -2662,9 +2705,10 @@ export default function Dashboard() {
             </div>
           )}
         />
-        <CommandNotice />
+        <CommandNotice connectionLost={connectionLost} authError={haStatus === 'auth_error'} />
 
-        {calendarOpen && <Suspense fallback={null}><CalendarView onClose={() => setCalendarOpen(false)} /></Suspense>}
+        {calendarOpen && <Suspense fallback={null}><BoardCover context={sceneCtxRef} /><CalendarView onClose={() => setCalendarOpen(false)} /></Suspense>}
+        {shoppingOpen && <Suspense fallback={null}><BoardCover context={sceneCtxRef} /><ShoppingPage onClose={closeShopping} /></Suspense>}
         {kaloOpen && <Suspense fallback={null}><KaloPanel onClose={() => setKaloOpen(false)} /></Suspense>}
 
         {dayDemoController && <div className={`day-demo-veil${demoVeil ? ' on' : ''}`} aria-hidden />}
@@ -2678,7 +2722,9 @@ export default function Dashboard() {
         )}
 
         {navigationMode !== 'normal' && !dayDemoController && <div className="walkthrough-controls" aria-label="Rundgang-Steuerung">
-          <span><strong>{t(`dashboard.nav.${navigationMode}`)}</strong> · WASD / Pfeiltasten · Rechts ziehen: umsehen{navigationMode === 'fly' ? ' · Q/E: ab/auf' : ' · Tür anklicken: öffnen/schließen'} · Esc: Normal</span>
+          <span><strong>{t(`dashboard.nav.${navigationMode}`)}</strong> · {window.matchMedia('(any-pointer: fine)').matches
+            ? <>WASD / Pfeiltasten · Rechts ziehen: umsehen{navigationMode === 'fly' ? ' · Q/E: ab/auf' : ' · Tür anklicken: öffnen/schließen'} · Esc: Normal</>
+            : t(`dashboard.navTouch.${navigationMode}`)}</span>
           <div className="walkthrough-buttons">
             {([['KeyA', '←', 'Links'], ['KeyW', '↑', 'Vorwärts'], ['KeyS', '↓', 'Rückwärts'], ['KeyD', '→', 'Rechts'], ...(navigationMode === 'fly' ? [['KeyQ', '−', 'Abwärts'], ['KeyE', '+', 'Aufwärts']] : [])]).map(([key, icon, label]) => <button key={key} aria-label={label}
               onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); canvasRef.current?.focus({ preventScroll: true }); walkthroughRef.current?.keys.add(key); }}
@@ -2793,12 +2839,8 @@ export default function Dashboard() {
           states={displayModalStates}
           visible={displayModalVisible}
           onClose={handleDisplayModalClose}
-          onSetTemperature={(entityId, temperature) => {
-            sendCommand('climate', 'set_temperature', entityId, { temperature });
-          }}
-          onSetHvacMode={(entityId, mode) => {
-            sendCommand('climate', 'set_hvac_mode', entityId, { hvac_mode: mode });
-          }}
+          onSetTemperature={(entityId, temperature) => runCommand(haRef.current, 'climate', 'set_temperature', entityId, { temperature })}
+          onSetHvacMode={(entityId, mode) => runCommand(haRef.current, 'climate', 'set_hvac_mode', entityId, { hvac_mode: mode })}
           onMediaTurnOn={handleMediaTurnOn}
           onMediaTurnOff={handleMediaTurnOff}
           onMediaPlayPause={handleMediaPlayPause}

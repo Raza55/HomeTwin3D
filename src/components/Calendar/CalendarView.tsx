@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { ChevronLeft, ChevronRight, Clock3, Circle, MapPin, Moon, Plus, Repeat, Search, Settings2, Sparkles, Sun, X } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { addDays, addMonths, hhmm, isoWeek, minutesOfDay, monthGrid, parseYmd, startOfDay, startOfWeek, weekViewStart, ymd } from '../../services/calendar/dates';
+import { dayMinutes } from '../../services/calendar/dayMinutes';
 import { canEditEvent, type CalEvent } from '../../services/calendar/haCalendar';
 import { gradeTone, personInitials, readMeta } from '../../services/calendar/eventMeta';
 import { buildProfiles, loadLocalSamples } from '../../services/calendar/learning';
@@ -19,10 +20,13 @@ import RegionPicker from './RegionPicker';
 import { useCalendarData } from './useCalendarData';
 import { redundantHoliday } from '../../services/calendar/presentation';
 import { publicHolidays } from '../../services/calendar/holidays';
+import { useModalDialog } from '../useModalDialog';
 import './CalendarView.css';
 
 interface Props {
   onClose: () => void;
+  /** The page around the calendar already says that the connection is lost. */
+  connectionShown?: boolean;
 }
 
 type View = CalendarPrefs['view'];
@@ -31,7 +35,7 @@ const EXAM_COLORS = ['#f97316', '#ef4444', '#eab308', '#22c55e', '#a855f7', '#ec
 const PERSON_COLORS = ['#f59e0b', '#8b5cf6', '#10b981', '#ef4444', '#3b82f6', '#ec4899'];
 
 
-export default function CalendarView({ onClose }: Props) {
+export default function CalendarView({ onClose, connectionShown = false }: Props) {
   const { language, t } = useLanguage();
   const [prefs, setPrefs] = useState<CalendarPrefs>(loadCalendarPrefs);
   const [focus, setFocus] = useState(() => startOfDay(new Date()));
@@ -44,6 +48,15 @@ export default function CalendarView({ onClose }: Props) {
   const [dayOpen, setDayOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const calendarRoot = useRef<HTMLDivElement>(null);
+  const setupCard = useRef<HTMLDivElement>(null);
+  // A closing editor or panel can take the focused element with it. Runs before the dialog hook, so a calendar
+  // opened without a focused control (start page, touch in Safari) shows no ring around its close button.
+  useEffect(() => {
+    if (!editor && !dayOpen && !settingsOpen && document.activeElement === document.body) calendarRoot.current?.focus({ preventScroll: true });
+  }, [editor, dayOpen, settingsOpen]);
+  // Always on, also under the editor: switching it off there would send the focus back to the board.
+  useModalDialog(calendarRoot, true, onClose, { escape: false });
+  useModalDialog(setupCard, !prefs.setupDone, onClose, { escape: false });
 
   // A wall calendar returns to today after three minutes without interaction.
   // Do not navigate away while the user is composing or editing an appointment.
@@ -142,7 +155,7 @@ export default function CalendarView({ onClose }: Props) {
   const year = focus.getFullYear();
   const rangeStart = useMemo(() => addDays(new Date(year, 0, 1), -14), [year]);
   const rangeEnd = useMemo(() => addDays(new Date(year + 1, 0, 1), 14), [year]);
-  const { backend, calendars, events: loadedEvents, status, refresh, failingCalendars } = useCalendarData(rangeStart, rangeEnd, prefs.hiddenCalendars);
+  const { backend, calendars, events: loadedEvents, status, refresh, failingCalendars, offlineSince } = useCalendarData(rangeStart, rangeEnd, prefs.hiddenCalendars);
   const compactMonth = useMediaQuery(COMPACT_MONTH_QUERY);
   const everything = useMemo(() => loadedEvents.map(e => ({ ...e, summary: assessmentTitle(e.summary, readMeta(e.description).symbol) })), [loadedEvents]);
   const holidayNames = useMemo(() => {
@@ -210,6 +223,9 @@ export default function CalendarView({ onClose }: Props) {
     const monday = startOfWeek(new Date());
     return Array.from({ length: 7 }, (_, i) => fmt.weekdayShort.format(addDays(monday, i)).replace('.', ''));
   }, [fmt]);
+
+  const lost = connectionShown ? null : offlineSince;
+  const lostTime = lost && `${ymd(lost) === ymd(today) ? '' : `${fmt.dayLong.format(lost)}, `}${hhmm(minutesOfDay(lost))}`;
 
   const navigate = useCallback((dir: -1 | 1) => {
     setFocus(prev => view === 'year' ? addMonths(prev, 12 * dir) : view === 'month' ? addMonths(prev, dir) : addDays(prev, 7 * dir));
@@ -328,7 +344,7 @@ export default function CalendarView({ onClose }: Props) {
   );
 
   return (
-    <div ref={calendarRoot} className={`cal-overlay${photoBackground ? ' cal-with-photo-background' : ''}`} style={{ ['--exam-color' as string]: prefs.examColor, ['--cal-photo-opacity' as string]: Math.max(10, Math.min(70, Number(prefs.pictureOpacity) || 40)) / 100 }} role="dialog" aria-modal="true" aria-label={t('calendar.title')}>
+    <div ref={calendarRoot} tabIndex={-1} className={`cal-overlay${photoBackground ? ' cal-with-photo-background' : ''}`} style={{ ['--exam-color' as string]: prefs.examColor, ['--cal-photo-opacity' as string]: Math.max(10, Math.min(70, Number(prefs.pictureOpacity) || 40)) / 100 }} role="dialog" aria-modal="true" aria-label={t('calendar.title')}>
       {photoBackground && decorativePhoto('cal-photo-background')}
       <header className={`cal-header${photoHeader ? ' cal-photo-header ' + prefs.pictureSize : ''}`}>
         {photoHeader && decorativePhoto('cal-photo-header-image')}
@@ -362,8 +378,9 @@ export default function CalendarView({ onClose }: Props) {
       )}
 
       {status !== 'ready' && (
-        <div className="cal-status">{status === 'offline' ? t('calendar.offline') : t('calendar.loading')}</div>
+        <div className="cal-status">{status === 'offline' || lost ? t('calendar.offline') : t('calendar.loading')}</div>
       )}
+      {status === 'ready' && lostTime && <div className="cal-status" role="status">{t('calendar.connectionLost', { time: lostTime })}</div>}
       {status === 'ready' && !writable.length && <div className="cal-status">{t('calendar.noWritable')}</div>}
       {backend && !backend.live && <div className="cal-status cal-status-demo">{t('calendar.demo')}</div>}
       {status === 'ready' && failingCalendars.map(c => (
@@ -537,7 +554,7 @@ export default function CalendarView({ onClose }: Props) {
 
       {!prefs.setupDone && (
         <div className="cal-editor-backdrop">
-          <div className="cal-editor cal-setup" role="dialog" aria-label={t('calendar.setupTitle')}>
+          <div ref={setupCard} tabIndex={-1} className="cal-editor cal-setup" role="dialog" aria-label={t('calendar.setupTitle')}>
             <h3>{t('calendar.setupTitle')}</h3>
             <p className="cal-muted">{t('calendar.setupText')}</p>
             <RegionPicker prefs={prefs} onChange={updatePrefs} />
@@ -617,8 +634,11 @@ function YearView({ examMarked, year, today, focus, byDay, marksOf, fmt, weekday
   year: number; today: Date; focus: Date; byDay: Map<string, CalEvent[]>; marksOf: (d: string) => DayMarks;
   fmt: Formats; weekdayLabels: string[]; onMonth: (d: Date) => void; onDay: (d: Date) => void;
 }) {
+  const months = useRef<HTMLDivElement>(null);
+  // Phones show one month per row: start where the current one is visible, not at January
+  useEffect(() => { months.current?.querySelector('.current')?.scrollIntoView?.({ block: 'nearest' }); }, []);
   return (
-    <div className="cal-year">
+    <div className="cal-year" ref={months}>
       {Array.from({ length: 12 }, (_, month) => (
         <section key={month} className={`cal-mini${today.getFullYear() === year && today.getMonth() === month ? ' current' : ''}`}>
           <button type="button" className="cal-mini-title" onClick={() => onMonth(new Date(year, month, 1))}>
@@ -721,7 +741,6 @@ function WeekView({ weekStart, lessonsFor, lessonColor, lessonLabel, kindOf, exa
           </div>
           {days.map(day => {
             const key = ymd(day);
-            const dayStart = day.getTime();
             const timed = (byDay.get(key) ?? []).filter(e => !e.allDay);
             return (
               <div key={key} className={`cal-week-col${key === ymd(today) ? ' today' : ''}${day < today ? ' past' : ''}${day.getDay() === 0 || day.getDay() === 6 ? ' weekend' : ''}`}
@@ -733,8 +752,7 @@ function WeekView({ weekStart, lessonsFor, lessonColor, lessonLabel, kindOf, exa
                 }}>
                 {/* Timetable behind the appointments; lessons overlapping an appointment of the same person are already left out */}
                 {lessonsFor(day).map(l => {
-                  const from = Math.max(0, (l.start.getTime() - dayStart) / 60000);
-                  const to = Math.min(1440, (l.end.getTime() - dayStart) / 60000);
+                  const from = dayMinutes(l.start, day), to = dayMinutes(l.end, day);
                   return (
                     <button type="button" key={`lesson|${l.uid}|${l.start.getTime()}`} className="cal-week-lesson"
                       style={{ top: from / 60 * HOUR_PX, height: Math.max(18, (to - from) / 60 * HOUR_PX - 2), ['--event-color' as string]: lessonColor(l) }}
@@ -746,8 +764,7 @@ function WeekView({ weekStart, lessonsFor, lessonColor, lessonLabel, kindOf, exa
                 })}
                 {layoutDay(timed).map(({ event: e, lane, lanes }) => {
                   // Clip events that start the day before or end the next day
-                  const from = Math.max(0, (e.start.getTime() - dayStart) / 60000);
-                  const to = Math.min(1440, (e.end.getTime() - dayStart) / 60000);
+                  const from = dayMinutes(e.start, day), to = dayMinutes(e.end, day);
                   return (
                     <button type="button" key={`${e.calendar}|${e.uid}|${e.recurrenceId}|${e.start.getTime()}`} className={`cal-week-event${examMarked(e) ? ' exam' : ''}`}
                       style={{ top: from / 60 * HOUR_PX, height: Math.max(22, (to - from) / 60 * HOUR_PX - 2), left: `calc(${lane / lanes * 100}% + 2px)`, width: `calc(${100 / lanes}% - 4px)`, ['--event-color' as string]: colorOf(e) }}

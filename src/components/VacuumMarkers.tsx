@@ -7,6 +7,8 @@ import { floorplanId } from '../babylon/FloorplanBindings';
 import { markerCenterToRef, setMarkerStyle } from '../babylon/MarkerProjection';
 import { useMapMarkers, useMarkerPlacement } from './useMapMarkers';
 import { getActiveHAConnection } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 import { cleanableRooms, fanSpeedLabel, vacuumService, vacuumState, vacuumView, type VacuumCommand, type VacuumRoom, type VacuumSegment } from '../services/vacuumControl';
 import './VacuumMarkers.css';
@@ -24,6 +26,7 @@ export default function VacuumMarkers({ scene, config, states, connected, open, 
   open: string | null; onOpen: (id: string | null) => void;
 }) {
   useConfiguredEntityStates(config, o => o.domain === 'vacuum');
+  const t = useTranslation();
   const refs = useRef<Record<string, HTMLElement | null>>({});
   const panel = useRef<HTMLElement>(null), pending = useRef(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -81,7 +84,7 @@ export default function VacuumMarkers({ scene, config, states, connected, open, 
     if (pending.current || !ha?.isConnected) return;
     pending.current = true; setBusy(true); setError('');
     try { await ha.callService('vacuum', service, entityId, data); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Befehl fehlgeschlagen.'); }
+    catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); }
   };
   const command = (c: VacuumCommand) => current && void call(vacuumService(c), current.entityId);

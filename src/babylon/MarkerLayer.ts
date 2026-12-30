@@ -92,7 +92,7 @@ const PROXY_ATTRIBUTE = 'data-map-marker';
 const PARKED = '-10000px';
 const STACK_GAP = 6;
 const TOUCH_SLOP = 6;
-/** Hold time and allowed finger travel for a long press. */
+/** Hold time and allowed finger travel for a long press; a finger that travels further moves the camera. */
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 
@@ -558,16 +558,31 @@ class MarkerOverlay {
   }
 }
 
+/** Copy of a pointer event that can be dispatched to another element. */
+function copyPointerEvent(type: string, event: PointerEvent, init: PointerEventInit = {}): PointerEvent {
+  return new PointerEvent(type, {
+    bubbles: true, cancelable: true, composed: true,
+    clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY,
+    pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
+    button: event.button, buttons: event.buttons, pressure: event.pressure, width: event.width, height: event.height,
+    ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, ...init,
+  });
+}
+
 /**
  * Canvas pointer input over a drawn marker goes to the marker's element instead
  * of the camera, as it did when the element itself was on top of the canvas.
+ * Markers lie close together, so a finger that turns or zooms the plan often
+ * lands on one: such a touch is handed over to the camera (see release).
  */
 class MarkerInput {
   private order: Marker[] = [];
   private hovered: Marker | null = null;
-  private pressed: { marker: Marker; pointerId: number } | null = null;
+  private pressed: { marker: Marker; start: PointerEvent } | null = null;
+  /** Fingers on the canvas, on a marker or not. */
+  private touches = new Set<number>();
   private suppressClick = false;
-  private longPress: { marker: Marker; timer: number; x: number; y: number; fired: boolean } | null = null;
+  private longPress: { marker: Marker; timer: number; fired: boolean } | null = null;
   private canvas: HTMLCanvasElement | null;
   private cursor = '';
   private title = '';
@@ -636,13 +651,7 @@ class MarkerInput {
   }
 
   private forward(marker: Marker, type: string, event: PointerEvent, init: PointerEventInit = {}): void {
-    this.dispatch(marker.element, new PointerEvent(type, {
-      bubbles: true, cancelable: true, composed: true,
-      clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY,
-      pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
-      button: event.button, buttons: event.buttons, pressure: event.pressure, width: event.width, height: event.height,
-      ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, ...init,
-    }));
+    this.dispatch(marker.element, copyPointerEvent(type, event, init));
   }
 
   private dispatch(element: HTMLElement | null, event: Event): void {
@@ -652,20 +661,51 @@ class MarkerInput {
   }
 
   private down(event: PointerEvent): void {
+    // A new gesture drops missed releases. The camera must never get such an old touch:
+    // no release would follow, and the plan could only be zoomed from then on.
+    if (event.pointerType === 'touch' && event.isPrimary) { this.touches.clear(); this.letGo(); }
     if (event.target !== this.canvas) return;
+    if (event.pointerType === 'touch') {
+      this.touches.add(event.pointerId);
+      // A second finger means pinch or pan, wherever the two of them landed.
+      if (this.touches.size > 1) { this.release(); return; }
+    }
     const marker = this.hit(event);
     if (!marker) return;
     event.stopPropagation();
-    this.pressed = { marker, pointerId: event.pointerId };
+    this.pressed = { marker, start: event };
     this.place(marker);
     // Touch has no hover: the pressed marker grows instead, as a mouse-hovered one does.
     if (event.pointerType === 'touch') this.setAttribute(marker, 'hover');
     this.forward(marker, 'pointerdown', event);
     this.cancelLongPress();
     if (marker.spec.primaryAction && event.button === 0) {
-      this.longPress = { marker, x: event.clientX, y: event.clientY, fired: false, timer: window.setTimeout(() => this.runPrimaryAction(), LONG_PRESS_MS) };
+      this.longPress = { marker, fired: false, timer: window.setTimeout(() => this.runPrimaryAction(), LONG_PRESS_MS) };
     }
     this.layer.requestRender();
+  }
+
+  /** Ends a touch on a marker without opening anything; returns the event that started it. */
+  private letGo(): PointerEvent | null {
+    if (this.pressed?.start.pointerType !== 'touch') return null;
+    const { marker, start } = this.pressed;
+    this.cancelLongPress();
+    this.pressed = null;
+    this.forward(marker, 'pointercancel', start, { buttons: 0 });
+    if (marker !== this.hovered) this.setAttribute(marker, 'proxy');
+    this.unplace(marker);
+    this.layer.requestRender();
+    return start;
+  }
+
+  /**
+   * Hands a touch on a marker over to the camera, which sees it start where the
+   * finger went down. The marker is let go completely before that: it is parked only
+   * while it is not pressed, and components look at its position on pointerdown.
+   */
+  private release(): void {
+    const start = this.letGo();
+    if (start) this.dispatch(this.canvas, copyPointerEvent('pointerdown', start));
   }
 
   private cancelLongPress(): void {
@@ -691,11 +731,17 @@ class MarkerInput {
   }
 
   private move(event: PointerEvent): void {
-    if (this.pressed && event.pointerId === this.pressed.pointerId) {
+    if (this.pressed && event.pointerId === this.pressed.start.pointerId) {
+      const { marker, start } = this.pressed;
+      // After its long press the marker keeps the finger: the action ran, the plan stays put.
+      if (!this.longPress?.fired && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > LONG_PRESS_SLOP) {
+        // This same move goes on to the camera. The scene pressed whatever lies below the
+        // marker just now and drops that press with it (the dashboard has the same threshold).
+        if (event.pointerType === 'touch') { this.release(); return; }
+        this.cancelLongPress();
+      }
       event.stopPropagation();
-      const press = this.longPress;
-      if (press && !press.fired && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP) this.cancelLongPress();
-      this.forward(this.pressed.marker, 'pointermove', event);
+      this.forward(marker, 'pointermove', event);
       return;
     }
     if (event.target !== this.canvas || event.buttons || event.pointerType === 'touch') {
@@ -714,16 +760,17 @@ class MarkerInput {
   }
 
   private up(event: PointerEvent): void {
+    this.touches.delete(event.pointerId);
     const pressed = this.pressed;
-    if (!pressed || event.pointerId !== pressed.pointerId) return;
+    if (!pressed || event.pointerId !== pressed.start.pointerId) return;
     event.stopPropagation();
     this.pressed = null;
     const { marker } = pressed;
     const longPressed = this.longPress?.fired ?? false;
     this.cancelLongPress();
     this.forward(marker, event.type, event);
-    // After a long press the confirmation grow resets itself.
-    if (event.pointerType === 'touch' && marker !== this.hovered && !longPressed) this.setAttribute(marker, 'proxy');
+    // The confirmation grow of a long press resets itself, unless the finger stayed longer than that.
+    if (event.pointerType === 'touch' && marker !== this.hovered && marker.element?.getAttribute(PROXY_ATTRIBUTE) !== 'action') this.setAttribute(marker, 'proxy');
     if (longPressed) {
       // The action ran already; neither the element nor the scene gets a click.
       this.suppressClick = true;

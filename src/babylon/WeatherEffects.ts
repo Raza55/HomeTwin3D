@@ -273,6 +273,7 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     mesh.material = cloudMaterials[i % cloudMaterials.length];
     mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
     mesh.isPickable = false; mesh.applyFog = false; mesh.setEnabled(false);
+    mesh.metadata = { ambientMotion: true }; // see SceneChangeMonitor
     skyClouds.push({ mesh, angle: i / 18 * Math.PI * 2 + (i % 3) * .2, radius: 120 + (i * 37) % 70, height: 38 + (i * 13) % 28, scale: 46 + (i * 17) % 34, order: (i * 7) % 18 / 18 });
   }
   const sunTex = createSunTexture(scene);
@@ -335,11 +336,17 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
   const cloudTint = new Color3();
   const sunDirection = new Vector3();
   let calmCloudTime = 0;
+  // Babylon moves particles by the time since the last pass of the render loop. An idle
+  // board draws only some of the passes, so its rain would fall at half speed (a quarter
+  // on a 120 Hz display). The particles therefore follow the time between drawn frames.
+  const particleSpeeds = [rain, splash, snow].map(system => ({ system, speed: system.updateSpeed }));
 
   const animate = () => {
     const now = performance.now();
     const dt = Math.min(.1, (now - lastTime) / 1000);
     lastTime = now;
+    const pace = dt * 60 / (scene.getAnimationRatio() || 1);
+    for (const { system, speed } of particleSpeeds) system.updateSpeed = speed * pace;
     wind.time += dt;
     const b = bounds();
     if (foliageAttached !== scene.materials.length) {
@@ -407,8 +414,10 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     }
     const h = hemi();
     if (h) { flashAdded = flash * 1.9; h.intensity += flashAdded; }
-    const animating = wind.amplitude > 0 || thunder || flashStart >= 0;
-    if ((scene.metadata?.weatherAnimating ?? false) !== animating) scene.metadata = { ...scene.metadata, weatherAnimating: animating };
+    const lightning = thunder || flashStart >= 0, animating = wind.amplitude > 0 || lightning;
+    if ((scene.metadata?.weatherAnimating ?? false) !== animating || (scene.metadata?.lightning ?? false) !== lightning) {
+      scene.metadata = { ...scene.metadata, weatherAnimating: animating, lightning };
+    }
   };
   // The flash is added before each frame and removed afterwards, so the sun controller stays in charge.
   const before: Observer<Scene> = scene.onBeforeRenderObservable.add(animate);
@@ -552,7 +561,7 @@ export function createWeatherEffects(scene: Scene, shadowGen?: ShadowGenerator):
     cloudShadow.dispose(); cloudShadowMat.dispose(); cloudShadowTex.dispose();
     skyClouds.forEach(c => c.mesh.dispose()); cloudMaterials.forEach(m => m.dispose()); cloudTextures.forEach(t => t.dispose());
     sunDisc.dispose(); sunMat.dispose(); sunTex.dispose();
-    scene.metadata = { ...scene.metadata, weatherAnimating: false };
+    scene.metadata = { ...scene.metadata, weatherAnimating: false, lightning: false };
   }
 
   return { updateWeather, setParticleScale, dispose };

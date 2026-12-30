@@ -1,6 +1,7 @@
 // Modified for HomeTwin3D: independent add-on repository. See ORIGIN.md.
 import { useState } from 'react';
 import { updateSettings } from '../../../services/settingsStore';
+import { forgetRejectedLogin } from '../../../services/haWebSocket';
 import { haSocketUrl } from '../../../services/haWebSocket';
 import { useTranslation } from '../../../contexts/LanguageContext';
 
@@ -70,6 +71,7 @@ export default function HASetupStep({ onComplete, initialHA, notice }: Props) {
     if (!url || !token) return;
     setSaving(true);
     try {
+      forgetRejectedLogin();
       updateSettings('connection', { haSettings: { url, port: portNumber, token } });
       onComplete();
     } catch {

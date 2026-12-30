@@ -10,10 +10,12 @@ import {
   deleteObjectAssets as dbDeleteObjectAssets,
   replaceAssets as dbReplaceAssets,
 } from './storageApi';
-import { getSettings, setAllSettings, type AppSettings, type SettingsSection } from './settingsStore';
+import { clearSettings, getSettings, setAllSettings, updateSettings, type AppSettings, type SettingsSection } from './settingsStore';
 import { isSimulationActive } from '../contexts/SimulationModeContext';
 import { systemLocationWithNorthOffset } from '../constants/location';
 import { forgetSharedInstallation, markSharedChange } from './sharedStore';
+import { storeInstallation } from './installationConfig';
+import { setEntityCache } from './entityCache';
 
 const CONFIG_KEY = 'config';
 // JSZip (with pako) is only needed for backups: load it on demand, not with every start.
@@ -151,13 +153,53 @@ export async function deleteModelObjectAsset(id: string): Promise<void> {
   markSharedChange({ deleted: id });
 }
 
-/** Remove config from localStorage and model from IndexedDB. */
+/**
+ * localStorage names of this app that say something about the home or its people:
+ * installation values, calendar, shopping, appliance use, demo lamps and the connection of
+ * very old versions. Everything new under these prefixes is covered; config, settings and
+ * the shared installation have their own clean-up below.
+ */
+const PERSONAL_KEYS = /^(?:hometwin:|home\.|calendar\.|shopping\.|(?:demoLightStates|haSettings|showTour)$)/;
+/** Display choices and a scene cache that reveal nothing. */
+const KEPT_KEYS = ['hometwin:energyLayers', 'hometwin:birdRoutes'];
+
+/** Private pictures of the calendar months (calendar/monthPictures.ts). */
+function deleteCalendarPictures(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('hometwin-calendar-pictures');
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    // Another tab reads a picture right now: that takes a moment, not longer.
+    request.onblocked = () => { setTimeout(() => reject(new Error('Calendar pictures are in use')), 3000); };
+  });
+}
+
+/**
+ * Forget everything this browser knows about the home; only the language stays. The
+ * Home Assistant token goes first and never depends on a database. Rejects when
+ * something could not be deleted; calling it again continues there.
+ */
 export async function resetConfig(): Promise<void> {
+  const { language } = getSettings().misc;
+  clearSettings();
+  updateSettings('misc', { language });
   forgetSharedInstallation();
-  const config = getConfig();
-  localStorage.removeItem(CONFIG_KEY);
-  await dbDeleteModel();
-  await dbDeleteObjectAssets(config.model?.importedObjects?.map((obj) => obj.id) ?? []);
+  storeInstallation({}); // also the values in memory
+  setEntityCache([]);
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key && PERSONAL_KEYS.test(key) && !KEPT_KEYS.includes(key)) localStorage.removeItem(key);
+  }
+  let objectIds: string[] = [];
+  try { // The stored configuration: getConfig() answers with the example home during a simulation.
+    const stored = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null') as AppConfig | null;
+    objectIds = stored?.model?.importedObjects?.map((obj) => obj.id) ?? [];
+  } catch { /* unreadable: nothing to look up */ }
+  const assets = Promise.all([dbDeleteModel(), dbDeleteObjectAssets(objectIds)])
+    // Last: the configuration names the imported objects, which a second try still needs.
+    .then(() => localStorage.removeItem(CONFIG_KEY));
+  const failed = (await Promise.allSettled([assets, deleteCalendarPictures()])).find(result => result.status === 'rejected');
+  if (failed) throw (failed as PromiseRejectedResult).reason;
 }
 
 /**

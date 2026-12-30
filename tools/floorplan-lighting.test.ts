@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { NullEngine, Scene, MeshBuilder, StandardMaterial, Color3, PointLight, Ray, TransformNode, Vector3 } from '@babylonjs/core';
 import { createLampHalo, updateLampHalo } from '../src/babylon/LampHalo';
 import { createFloorplanLightRig, applyFloorplanLightState, emitterFlux, configureFloorplanLightInfluence, floorplanLightState } from '../src/babylon/FloorplanLighting';
+import { createLightMesh, createPointShadowGen } from '../src/babylon/LightMeshFactory';
 import type { LightConfig } from '../src/types';
 import { bindFloorplanMeshes } from '../src/babylon/FloorplanBindings';
 import { createSmartDeviceMesh } from '../src/babylon/SmartDeviceMeshFactory';
+import { redShadowMaps } from '../src/babylon/ShadowRange';
 const config = (i=0): LightConfig => ({entityId:`light.test_${i}`,type:'rgbw',position:{x:i,y:2,z:0},emitters:[{kind:'point',position:{x:i,y:2,z:0},lumens:1000,range:8}]});
 
 test('batched fan geometry gets a scaled invisible click target; unassigned fans open matching', () => {
@@ -150,6 +152,17 @@ test('every contributing source stays shadowed beyond six active fixtures', () =
 
 import { applianceRunning } from '../src/babylon/ApplianceAnimation';
 import { mergeFloorplan, exportFloorplanBindings, importFloorplanBindings } from '../src/services/floorplanImport';
+test('lamp shadow maps use one channel only where the engine can filter float targets', () => {
+  const caps = { textureHalfFloatRender: false, textureHalfFloatLinearFiltering: false, textureFloatRender: false, textureFloatLinearFiltering: false };
+  const engine = (change: Partial<typeof caps>, isWebGPU = false) => ({ isWebGPU, getCaps: () => ({ ...caps, ...change }) }) as unknown as Parameters<typeof redShadowMaps>[0];
+  const half = { textureHalfFloatRender: true, textureHalfFloatLinearFiltering: true };
+  assert.equal(redShadowMaps(engine(half)), true);
+  assert.equal(redShadowMaps(engine({ textureFloatRender: true, textureFloatLinearFiltering: true })), true);
+  assert.equal(redShadowMaps(engine({})), false, 'byte targets pack the depth into four channels');
+  assert.equal(redShadowMaps(engine({ textureHalfFloatRender: true, textureFloatLinearFiltering: true })), false, 'neither format does both');
+  assert.equal(redShadowMaps(engine(half, true)), false, 'WebGPU keeps the full format');
+});
+
 test('appliance status, power and unavailable states are explicit',()=>{
  for(const state of ['off','unknown','unavailable','idle','paused','finished'])assert.equal(applianceRunning({kind:'washer'},{entity_id:'binary_sensor.washer',state,attributes:{}}),false);
  assert.equal(applianceRunning({kind:'washer'},{entity_id:'binary_sensor.washer',state:'on',attributes:{}}),true);
@@ -179,5 +192,25 @@ test('halos sit at the lamp of a scaled model and ignore fog', () => {
     updateLampHalo(halo, lamp, source, Color3.White(), 1);
     assert.deepEqual(halo.position.asArray(), [2, 4, 6]);
     assert.equal(halo.material!.fogEnabled, false);
+  } finally { scene.dispose(); engine.dispose(); }
+});
+
+// The board turns shadows off and on again without building the lamps anew.
+test('a lamp keeps the light of its shadow while shadows are switched off', () => {
+  const engine = new NullEngine(), scene = new Scene(engine);
+  try {
+    const wall = MeshBuilder.CreateBox('wall', {}, scene), far = MeshBuilder.CreateBox('far', {}, scene); far.position.x = 100;
+    scene.updateTransformMatrix(); far.computeWorldMatrix(true);
+    const single: LightConfig = { entityId: 'light.test', type: 'rgbw', position: { x: 0, y: 2, z: 0 } };
+    const strip: LightConfig = { ...single, shape: 'cube', size: { width: 3, height: .02, depth: .02 } };
+    for (const lamp of [single, strip]) {
+      const off = createLightMesh(scene, lamp, lamp === strip ? 'strip' : 'single', { withPointLight: true, shadowCasters: [wall, far], shadowResolution: 0 });
+      assert.equal(off.shadowGen, undefined);
+      const again = createPointShadowGen(off.shadowLight!, [wall, far], 256);
+      assert.equal(again.getLight(), off.shadowLight);
+      assert.equal(off.shadowLight, lamp === strip ? off.stripLights[Math.floor(off.stripLights.length / 2)] : off.light);
+      const map = again.getShadowMap()!;
+      assert.deepEqual((map.getCustomRenderList?.(0, map.renderList, map.renderList!.length) ?? map.renderList)!.map(mesh => mesh.name), ['wall'], 'only what the lamp reaches');
+    }
   } finally { scene.dispose(); engine.dispose(); }
 });

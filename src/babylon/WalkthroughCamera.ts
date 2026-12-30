@@ -6,6 +6,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
 import type { Node } from '@babylonjs/core/node.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { HaDoorClicks } from '../components/DoorStatus';
+import { releasePickCache } from './PickCache';
 import { RoomDoors } from './RoomDoors';
 
 export type NavigationMode = 'normal' | 'walk' | 'fly';
@@ -59,6 +60,7 @@ export class WalkthroughCamera {
     }
     const dominant = [...floors.values()].sort((a, b) => b.count - a.count)[0];
     if (dominant) this.floor = dominant.sum / dominant.count;
+    releasePickCache(scene);
     canvas.addEventListener('keydown', this.keyDown); canvas.addEventListener('keyup', this.keyUp);
     canvas.addEventListener('pointerdown', this.pointerDown); canvas.addEventListener('pointermove', this.pointerMove);
     canvas.addEventListener('pointerup', this.pointerUp); canvas.addEventListener('pointercancel', this.pointerUp);

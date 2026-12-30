@@ -82,7 +82,7 @@ export default function ModelObjectList({
         <input
           ref={uploadInputRef}
           type="file"
-          accept=".glb,.gltf,.obj,.stl,.fbx"
+          accept=".glb,.gltf,.obj,.stl"
           style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', opacity: 0 }}
           onChange={(e) => {
             const file = e.target.files?.[0];

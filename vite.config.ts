@@ -3,6 +3,7 @@ import { defineConfig, loadEnv } from 'vite';
 import { existsSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { privatePathGuard } from './tools/private-path-guard.mjs';
 import { createSharedStoreMiddleware } from './tools/shared-store-middleware.mjs';
 
 const normalizePath = (id: string) => id.split('\\').join('/');
@@ -62,7 +63,10 @@ export default defineConfig(({ mode, command }) => {
       react(),
       {
         name: 'hometwin-shared-store',
-        configureServer(server) { server.middlewares.use(sharedStore); },
+        configureServer(server) {
+          server.middlewares.use(privatePathGuard);
+          server.middlewares.use(sharedStore);
+        },
         configurePreviewServer(server) {
           server.middlewares.use(sharedStore);
           server.middlewares.use(`${basePath}hometwin-ca.crt`, (_req, res) => {

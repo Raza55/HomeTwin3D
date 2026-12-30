@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseShoppingInput, learnPurchase, shoppingSuggestions, fetchShoppingLists, fetchShoppingItems, addShoppingItem, readItems, readPurchases, pollShopping, ShoppingChanges, removeShoppingItems, removeCompletedShoppingItems } from '../src/services/shopping.ts';
+import { parseShoppingInput, learnPurchase, shoppingSuggestions, fetchShoppingLists, fetchShoppingItems, addShoppingItem, readItems, readPurchases, pollShopping, ShoppingChanges, removeShoppingItems, removeCompletedShoppingItems, pollDue, watchShoppingList } from '../src/services/shopping.ts';
 import { detectShoppingCategory, categoryFor, shoppingProductKey, groupShoppingItems, validateCategoryOverrides } from '../src/services/shoppingCategories.ts';
 import { shoppingProducts, shoppingSets, presetNames, matchesShoppingSearch } from '../src/services/shoppingPresets.ts';
 
@@ -171,4 +171,19 @@ test('removal uses the todo delete services by UID', async () => {
   await removeShoppingItems(ha, 'todo.groceries', []);
   await removeCompletedShoppingItems(ha, 'todo.groceries');
   assert.deepEqual(ha.calls, [['todo','remove_item','todo.groceries',{item:['a','b']}], ['todo','remove_completed_items','todo.groceries']]);
+});
+test('the poll keeps its rhythm until Home Assistant announces changes, then it is only a safety net', () => {
+  assert.equal(pollDue(false, 15_000), true, 'refused or not answered yet');
+  assert.equal(pollDue(true, 15_000), false); assert.equal(pollDue(true, 45_000), false);
+  assert.equal(pollDue(true, 59_900), true, 'the fourth tick loads again');
+});
+test('watching a list subscribes to its items and works without subscriptions', () => {
+  const sent = []; let push, ended = 0, changes = 0;
+  const stop = watchShoppingList({ subscribe: (msg, onEvent) => { sent.push(msg); push = onEvent; return () => { ended++; }; } }, 'todo.groceries', () => { changes++; });
+  assert.deepEqual(sent, [{ type: 'todo/item/subscribe', entity_id: 'todo.groceries' }]);
+  push({ items: [] }); assert.equal(changes, 1);
+  push({ items: [] }); assert.equal(changes, 1, 'the same items again are no change');
+  push({ items: [{ uid: 'a' }] }); push({ items: [] }); assert.equal(changes, 3);
+  stop(); assert.equal(ended, 1);
+  watchShoppingList({}, 'todo.groceries', () => assert.fail('demo connections do not push'))();
 });

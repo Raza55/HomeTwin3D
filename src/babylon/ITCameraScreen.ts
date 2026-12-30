@@ -6,7 +6,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type {HAState,ITDevice} from '../types';
 import {itStatus,knownITState} from '../services/itState';
-import {itCameraUrl} from '../services/itCamera';
+import {itCameraUrl,stillProxyUrl} from '../services/itCamera';
 import {getSetting} from '../services/settingsStore';
 import {buildWsUrl} from '../services/haWebSocket';
 import {isLocalScreenImage} from './DisplayMeshFactory';
@@ -42,10 +42,7 @@ export function attachITCamera(scene:Scene,mesh:AbstractMesh,material:PBRMateria
     if(source!==url){cancel();if(!local)clear();source=url;next=0;}
     if(request||Date.now()<next)return;
     next=Date.now()+10000;  // matches the PC helper cadence (10 s)
-    if(!local&&(import.meta.env.DEV||import.meta.env.MODE==='addon')){
-      const upstream=new URL(url),prefix=import.meta.env.DEV?`${import.meta.env.BASE_URL}ha-camera/`:'/ha-camera/';
-      url=new URL(`${prefix}${device.screenshotEntityId}${upstream.search}`,location.origin).href;
-    }
+    if(!local&&(import.meta.env.DEV||import.meta.env.MODE==='addon'))url=stillProxyUrl('ha-camera',device.screenshotEntityId!,new URL(url).search);
     const refresh=new URL(url);if(!local)refresh.searchParams.set('_preview',String(Date.now()));
     const image=new Image();request=image;image.crossOrigin='anonymous';image.referrerPolicy='no-referrer';
     image.onload=()=>{

@@ -13,12 +13,13 @@ interface Props {
  anchor:{x:number;y:number}|null;onClose:()=>void;
  onOpenCover:(id:string)=>Promise<unknown>;onCloseCover:(id:string)=>Promise<unknown>;onStopCover:(id:string)=>Promise<unknown>;onSetPosition:(id:string,position:number)=>Promise<unknown>;
 }
+const mappedCovers = (config: AppConfig, entityId: string | null) => [...new Set([
+  entityId ?? '', ...(config.blinds ?? []).map(blind => blind.entityId),
+  ...(config.model?.floorplan?.objects ?? []).filter(object => object.domain === 'cover').map(object => object.entityId),
+].filter(Boolean))];
 export default function BlindQuickControls(props:Props){
   // Include every mapped cover: room controls and the sleep action read other shutters too.
-  useEntityStatesVersion(props.visible ? [
-    props.entityId ?? '', ...(props.config.blinds ?? []).map(blind => blind.entityId),
-    ...(props.config.model?.floorplan?.objects ?? []).filter(object => object.domain === 'cover').map(object => object.entityId),
-  ].filter(Boolean) : []);
+  useEntityStatesVersion(props.visible ? mappedCovers(props.config, props.entityId) : []);
  if(!props.visible||!props.entityId)return null;
  return <Controls key={props.entityId} {...props} entityId={props.entityId}/>;
 }
@@ -26,7 +27,8 @@ function Controls({entityId,label,state,states,config,connected,anchor,onClose,o
  const root=useRef<HTMLDivElement>(null),pending=useRef(false),editing=useRef(false);
  const [position,setPosition]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState(''),[place,setPlace]=useState({left:8,top:8});
  const [inventory,setInventory]=useState<MatchEntity[]|null>(null);
- useEffect(()=>{let cancelled=false;loadMatchingInventory().then(data=>{if(!cancelled)setInventory(data.entities);}).catch(()=>{if(!cancelled)setInventory([]);});return()=>{cancelled=true;};},[connected]);
+ // Only the rooms are missing here. The covers come from the plan: right after the login their states may not have arrived yet.
+ useEffect(()=>{let cancelled=false;loadMatchingInventory(mappedCovers(config,entityId).map(id=>states[id]??{entity_id:id,state:'unknown',attributes:{}})).then(data=>{if(!cancelled)setInventory(data.entities);}).catch(()=>{if(!cancelled)setInventory([]);});return()=>{cancelled=true;};},[connected]);
  const room=coverRoom(config,entityId,inventory??[]),value=state?.attributes.current_position;
  const sleepIds=sleepingCovers(config,installationEntity('cover.living_room_balcony'));
  const sleepStates=sleepIds.map(id=>id===entityId?state:states[id]);

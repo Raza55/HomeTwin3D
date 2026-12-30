@@ -28,23 +28,26 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
   const dragValue=useRef<[number,number]>([0,100]);
   const dragStart=useRef({x:0,y:0}), moved=useRef(false);
   const current=members.find(m=>m.entityId===selected);
-  const allReady=members.every(m=>available(m.state));
-  const dim=members.every(m=>modes(m.state).some(mode=>!['onoff','unknown'].includes(mode)));
-  const color=members.every(m=>colorCapable(m.state));
-  const temp=members.every(m=>modes(m.state).includes('color_temp'));
-  const group:HAState={entity_id:'light.visual_group',state:allReady?(members.some(m=>m.state?.state==='on')?'on':'off'):'unavailable',attributes:{
+  // A lamp without power must not lock the others: the group is what can be reached.
+  const ready=members.filter(m=>available(m.state)), base=ready.length?ready:members;
+  const dim=base.every(m=>modes(m.state).some(mode=>!['onoff','unknown'].includes(mode)));
+  const color=base.every(m=>colorCapable(m.state));
+  const temp=base.every(m=>modes(m.state).includes('color_temp'));
+  const group:HAState={entity_id:'light.visual_group',state:ready.length?(ready.some(m=>m.state?.state==='on')?'on':'off'):'unavailable',attributes:{
     supported_color_modes:[...(dim?['brightness']:[]),...(color?['rgb']:[]),...(temp?['color_temp']:[]),...(!dim?['onoff']:[])],
-    brightness:Math.round(members.reduce((sum,m)=>sum+(m.state?.state==='on'?(m.state.attributes.brightness??255):0),0)/members.length),
-    color_temp_kelvin:members[0]?.state?.attributes.color_temp_kelvin,
-    min_color_temp_kelvin:Math.max(...members.map(m=>m.state?.attributes.min_color_temp_kelvin??2000)),
-    max_color_temp_kelvin:Math.min(...members.map(m=>m.state?.attributes.max_color_temp_kelvin??6500)),
+    brightness:Math.round(base.reduce((sum,m)=>sum+(m.state?.state==='on'?(m.state.attributes.brightness??255):0),0)/base.length),
+    color_temp_kelvin:base[0]?.state?.attributes.color_temp_kelvin,
+    min_color_temp_kelvin:Math.max(...base.map(m=>m.state?.attributes.min_color_temp_kelvin??2000)),
+    max_color_temp_kelvin:Math.min(...base.map(m=>m.state?.attributes.max_color_temp_kelvin??6500)),
   }};
-  const targets=current?[current]:members;
+  const targets=current?[current]:ready;
   const command=async(service:string,data?:Record<string,unknown>)=>{
     const results=await Promise.allSettled(targets.map(m=>onCommand(m.entityId,service,data)));
     if(results.some(r=>r.status==='rejected'))throw new Error('Group command failed');
   };
   const colors=members.map((m,i)=>{const [h,s]=draft[m.entityId]??hs(m.state);return {m,h,s,i};});
+  // A missing lamp has no colour to show; one colour alone is no gradient.
+  const stops=colors.filter(c=>base.includes(c.m)).map(c=>`hsl(${c.h} ${c.s}% 55%)`);
   const handles:Array<{x:number;y:number}>=[];
   for(const {h,s} of colors){
     const angle=h*Math.PI/180,r=s/100*62;
@@ -69,8 +72,9 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
     const value:[number,number]=[Math.round((Math.atan2(x,-y)*180/Math.PI+360)%360),Math.round(Math.min(100,Math.hypot(x,y)/62*100))];
     dragValue.current=value;setDraft(d=>({...d,[dragging.current!]:value}));
   };
-  return <LightQuickControls {...props} label={current?current.label:label} state={current?.state??group} onMore={()=>onMore(current?.entityId??members[0].entityId)} onCommand={command} hideColors hideTemperature={!whiteMode}>
-    <div className="cluster-members" aria-label="Leuchten auswählen"><button className={!selected?'active':''} onClick={()=>setSelected(null)}>Alle {members.length}</button>{members.map((m,i)=><button key={m.entityId} className={selected===m.entityId?'active':''} title={m.label} aria-label={isEnsis(m.label)?`${ensisChannel(m.label)} einzeln bedienen`:`Spot ${i+1} einzeln bedienen`} onClick={()=>setSelected(m.entityId)}>{isEnsis(m.label)?ensisChannel(m.label):i+1}</button>)}</div>
+  return <LightQuickControls {...props} label={current?current.label:label} state={current?current.state:group} onMore={()=>onMore((current??base[0]).entityId)} onCommand={command} hideColors hideTemperature={!whiteMode}>
+    <div className="cluster-members" aria-label="Leuchten auswählen"><button className={!selected?'active':''} onClick={()=>setSelected(null)}>Alle {members.length}</button>{members.map((m,i)=>{const missing=available(m.state)?'':' · nicht erreichbar';return <button key={m.entityId} className={`${selected===m.entityId?'active':''} ${missing?'is-missing':''}`} title={m.label+missing} aria-label={(isEnsis(m.label)?`${ensisChannel(m.label)} einzeln bedienen`:`Spot ${i+1} einzeln bedienen`)+missing} onClick={()=>setSelected(m.entityId)}>{isEnsis(m.label)?ensisChannel(m.label):i+1}</button>;})}</div>
+    {props.connected&&ready.length>0&&ready.length<members.length&&<p className="cluster-missing" role="status">{ready.length} von {members.length} erreichbar</p>}
     <div className="cluster-tabs"><button className={!whiteMode?'active':''} onClick={()=>setWhiteMode(false)}>Farbe</button><button className={whiteMode?'active':''} onClick={()=>setWhiteMode(true)}>Weiß</button></div>
     {!whiteMode && <><div ref={disk} className="cluster-wheel" aria-label="Runder Farbverlauf der Spots">
       {colors.map(({m,h,s,i})=>{
@@ -85,8 +89,8 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
           onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();const step=e.shiftKey?10:1;const value:[number,number]=[e.key==='ArrowLeft'?(h-step+360)%360:e.key==='ArrowRight'?(h+step)%360:h,e.key==='ArrowUp'?Math.min(100,s+step):e.key==='ArrowDown'?Math.max(0,s-step):s];setSelected(m.entityId);void applyColors([{entityId:m.entityId,value}]);}}>{i+1}</button>;
       })}
     </div>
-    <div className="cluster-gradient" style={{background:`linear-gradient(90deg,${colors.map(c=>`hsl(${c.h} ${c.s}% 55%)`).join(',')})`}} aria-label="Farbverlauf in Spot-Reihenfolge"/>
-    <div className="cluster-presets"><button disabled={!props.connected||!allReady||!color||busy} onClick={()=>void applyColors(members.map((m,i)=>({entityId:m.entityId,value:[(35-i/(members.length-1)*165+360)%360,85]})))}>Warm → Blau</button><button disabled={!props.connected||!allReady||!color||busy} onClick={()=>void applyColors(members.map(m=>({entityId:m.entityId,value:hs(current?.state??members[0].state)})))}>Gleiche Farbe</button></div>
+    <div className="cluster-gradient" style={{background:stops.length>1?`linear-gradient(90deg,${stops.join(',')})`:stops[0]}} aria-label="Farbverlauf in Spot-Reihenfolge"/>
+    <div className="cluster-presets"><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map((m,i)=>({entityId:m.entityId,value:[(35-i/Math.max(1,ready.length-1)*165+360)%360,85]})))}>Warm → Blau</button><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map(m=>({entityId:m.entityId,value:hs((current&&available(current.state)?current:ready[0]).state)})))}>Gleiche Farbe</button></div>
     <p className="cluster-hint">Farbpunkte ziehen · Mitte = Weiß</p></>}
     {error&&<p className="light-quick-error" role="alert">{error}</p>}
   </LightQuickControls>;

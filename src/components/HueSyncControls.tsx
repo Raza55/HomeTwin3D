@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { HAState } from '../types';
 import type { HALike } from '../services/haWebSocket';
+import { commandErrorText } from '../services/commandError';
+import { useTranslation } from '../contexts/LanguageContext';
 import { HUE_SYNC_AREA, HUE_SYNC_AREA_NAME, HUE_SYNC_MEMBERS, HUE_SYNC_SWITCH, hueSyncScenes } from '../services/hueSync';
 import { activateHueSyncScene, commandHueSyncLights, HUE_SYNC_PRESETS, hueSyncZoneActive, hueSyncZoneBlocked, setHueSync } from '../services/hueSyncControls';
 
@@ -10,6 +12,7 @@ interface Props {
   onContinue: () => void;
 }
 export default function HueSyncControls({ states, connected, getConnection, getStates, onContinue }: Props) {
+  const t = useTranslation();
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [color, setColor] = useState('#ffb45f');
   const pending = useRef(false);
@@ -22,7 +25,7 @@ export default function HueSyncControls({ states, connected, getConnection, getS
     const ha = getConnection();
     if (!ha?.isConnected) { setError('Nicht mit Home Assistant verbunden.'); return; }
     pending.current = true; setBusy(true); setError('');
-    try { await action(ha); } catch (e) { setError(e instanceof Error ? e.message : 'Änderung fehlgeschlagen.'); }
+    try { await action(ha); } catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); }
   };
   const command = (service: 'turn_on' | 'turn_off', data?: Record<string, unknown>) => void run(ha => commandHueSyncLights(ha, getStates, service, data));

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Flame, Droplet } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { getSetting } from '../../services/settingsStore';
+import { isLoginPaused } from '../../services/haWebSocket';
 import '../SettingsModal.css';
 import './KaloPanel.css';
 
@@ -28,7 +29,7 @@ export function useKaloConsumption(open: boolean) {
       try {
         const connection = getSetting('connection');
         const token = connection.mode === 'live' ? connection.haSettings.token : '';
-        if (!token) throw Error('authentication');
+        if (!token || isLoginPaused(connection.haSettings)) throw Error('authentication');
         const response = await fetch(new URL('api/kalo/consumption', new URL(import.meta.env.BASE_URL, window.location.href)), {
           headers: { 'X-HomeTwin-HA-Authorization': `Bearer ${token}` }, cache: 'no-store', redirect: 'error',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),

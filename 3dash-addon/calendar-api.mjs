@@ -6,7 +6,7 @@
 // duplicated. The key is stored as the line "Ref: <key>" in the event description, the
 // exam grade as "Note: <points> Punkte" (the dashboard shows and edits both).
 //
-// Runs with Node 20 (--experimental-websocket) in the add-on; no dependencies.
+// Runs with Node 24 in the add-on (needs the built-in WebSocket of Node 22 or newer); no dependencies.
 
 import { timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -47,7 +47,10 @@ export function connectHA({ url, token, WebSocketImpl = globalThis.WebSocket, ti
         try { socket.close(); } catch { /* already closed */ }
       }, handshakeMs);
       ws.onmessage = (ev) => {
+        // Node's WebSocket client reports some control frames as messages without data.
+        if (ev.data === null || ev.data === undefined) return;
         const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
+        if (!msg) return;
         if (msg.type === 'auth_required') ws.send(JSON.stringify({ type: 'auth', access_token: token }));
         else if (msg.type === 'auth_ok') { clearTimeout(handshake); resolve(); }
         else if (msg.type === 'auth_invalid') { clearTimeout(handshake); reject(new Error('Home Assistant rejected the token')); }

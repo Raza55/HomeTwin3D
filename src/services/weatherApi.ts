@@ -1,3 +1,5 @@
+import { coarseCoordinate } from './installationConfig';
+
 export interface WeatherData {
   temperature_2m?: number;
   weather_code: number;
@@ -31,15 +33,11 @@ export function isThunderstorm(code: number): boolean {
 // Client-side cache (10 min TTL, same as old server cache)
 let cache: { data: WeatherData; latitude: number; longitude: number; ts: number } | null = null;
 const CACHE_TTL = 600_000;
-const LOCATION_EPSILON = 0.0001;
 
-export async function fetchWeather(latitude: number, longitude: number): Promise<WeatherData> {
-  if (
-    cache &&
-    Math.abs(cache.latitude - latitude) < LOCATION_EPSILON &&
-    Math.abs(cache.longitude - longitude) < LOCATION_EPSILON &&
-    Date.now() - cache.ts < CACHE_TTL
-  ) {
+export async function fetchWeather(exactLatitude: number, exactLongitude: number): Promise<WeatherData> {
+  // The service is a third party, and its grid is no finer than the rounded position.
+  const latitude = coarseCoordinate(exactLatitude), longitude = coarseCoordinate(exactLongitude);
+  if (cache && cache.latitude === latitude && cache.longitude === longitude && Date.now() - cache.ts < CACHE_TTL) {
     return cache.data;
   }
 

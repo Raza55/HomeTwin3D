@@ -24,4 +24,4 @@ DEFAULT="$(bashio::config 'calendar_api_default')"
 [[ "${DEFAULT}" == "null" ]] && DEFAULT=""
 
 export CALENDAR_API_TOKEN="${TOKEN}" CALENDAR_FEED_TOKEN="${FEED}" CALENDAR_API_DEFAULT="${DEFAULT}"
-exec node --experimental-websocket /opt/hometwin/calendar-api.mjs
+exec node /opt/hometwin/calendar-api.mjs

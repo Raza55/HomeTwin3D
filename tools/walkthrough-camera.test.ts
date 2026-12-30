@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ArcRotateCamera, Camera, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { WalkthroughCamera, nextNavigationMode } from '../src/babylon/WalkthroughCamera';
 import { RoomDoors } from '../src/babylon/RoomDoors';
+import { nearestAngle } from '../src/services/cameraAngles';
 
 test('room doors rotate leaf and handle together, reverse, and preserve initially open poses', () => {
   const engine = new NullEngine(), scene = new Scene(engine);
@@ -24,6 +25,18 @@ test('room doors rotate leaf and handle together, reverse, and preserve initiall
     doors.toggle(alreadyOpen); doors.update(1); assert.ok(alreadyOpen.position.x < 0, 'initially open door closes first');
     doors.toggle(alreadyOpen); doors.update(1); assert.ok(alreadyOpen.position.equalsWithEpsilon(new Vector3(1, 0, 0)));
   } finally { scene.dispose(); engine.dispose(); }
+});
+
+test('the way home is never longer than half a turn', () => {
+  const turn = 2 * Math.PI, home = -Math.PI / 2;
+  for (let current = -20; current <= 20; current += .37) for (const target of [home, 3 * Math.PI / 2, 0, 7]) {
+    const nearest = nearestAngle(target, current);
+    assert.ok(Math.abs(nearest - current) <= Math.PI + 1e-9, `${target} from ${current}`);
+    const turns = (nearest - target) / turn;
+    assert.ok(Math.abs(turns - Math.round(turns)) < 1e-9, 'the same direction');
+  }
+  assert.ok(Math.abs(nearestAngle(home, home + 3 * turn) - (home + 3 * turn)) < 1e-9, 'home after three turns is home');
+  assert.equal(nearestAngle(1, 1.5), 1);
 });
 
 test('navigation cycles normal, walk, fly, normal', () => {

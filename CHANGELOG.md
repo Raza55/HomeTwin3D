@@ -1,5 +1,39 @@
 # Änderungsverlauf
 
+## 0.5.109 · Weniger Rechenarbeit und klarer bei Störungen (31.12.2026)
+
+**Leistung**
+
+- Liegt der Kalender oder die Einkaufsliste über dem Board, zeichnet die 3D Ansicht dahinter keine Bilder mehr.
+- Fahren Saugroboter oder Rollos, werden die Sonnenschatten höchstens viermal pro Sekunde neu berechnet. Das spart gut 40 % der Zeichenaufrufe. Nach einem Wechsel der Darstellung werden die Schatten wieder zusammengefasst.
+- Regen, Schnee und Wind laufen auf Tablets eine Minute nach der letzten Berührung mit 12 statt 30 Bildern pro Sekunde. Regen und Schnee fallen jetzt auch ohne Berührung in der richtigen Geschwindigkeit, vorher waren sie zu langsam.
+- Modell und Lampenschatten belegen etwa 45 % weniger Grafikspeicher und 40 % weniger Arbeitsspeicher.
+
+**Bedienung**
+
+- Eine Wischgeste oder ein Zoom darf auf einem Symbol beginnen und bewegt trotzdem den Grundriss.
+- Die Einkaufsliste öffnet sich über dem laufenden Board. Weitere Artikel lassen sich sofort eintippen, während der letzte noch gespeichert wird. Die Zurücktaste schließt die Liste, statt das Board zu verlassen.
+- Fehlt die Verbindung zu Home Assistant, steht das dauerhaft auf Board, Telefonseite und im Kalender. Fehlgeschlagene Befehle nennen den Grund in einem verständlichen Satz.
+- Nicht erreichbare Lampen und Thermostate sind als solche beschriftet und gesperrt. Eine Lampengruppe bleibt bedienbar, wenn eine Lampe fehlt. Eine Farbe ändert die Helligkeit nicht mehr.
+- Das Ausschalten eines Hauptschalters verlangt eine Bestätigung, die ein schneller Doppeltipp nicht auslöst.
+- Der Weg zurück zur Startansicht nimmt immer die kürzeste Drehung.
+- Wer gerade tippt oder ein Formular offen hat, verliert die Eingabe nicht mehr durch ein automatisches Neuladen.
+- Größere Flächen für Finger, bessere Bedienung mit der Tastatur in Dialogen, lesbare Schrift auf hellen Akzentfarben und eine Jahresansicht, die auf jede Bildschirmbreite passt.
+
+**Anbindung an Home Assistant**
+
+- Das Board empfängt nur noch geänderte Zustände in kompakter Form. Listen von Geräten und Räumen werden je Verbindung einmal geladen und nach Änderungen erneuert.
+- Kommt das Netz zurück, verbindet sich das Board sofort neu. Einen abgelehnten Token versucht es erst nach einer Stunde wieder, danach in wachsenden Abständen bis acht Stunden. So sperrt Home Assistant das Tablet nicht so leicht aus. Ein Verbindungstest in den Einstellungen geht immer sofort.
+- Die Energieansicht zeigt fehlende Werte nicht mehr als 0 und aktualisiert sich alle fünf Minuten.
+
+**Datenschutz und Add-on**
+
+- Wetterdienst und gemeinsame Version erhalten den Standort nur noch auf etwa 1 km gerundet. Der gespeicherte Stand wird mit der nächsten Veröffentlichung gerundet.
+- Zurücksetzen löscht auch Token, PIN, Kalender, Einkaufsliste und Zwischenspeicher dieses Browsers und meldet, wenn etwas nicht gelöscht werden konnte.
+- Das Add-on nimmt als Objekte nur noch 3D Dateien und Bilder an. Schreibversuche mit richtiger und falscher PIN zählen gemeinsam, damit sich die PIN nicht mehr schnell erraten lässt.
+- Neues Grundsystem mit Alpine 3.24, eine Prüfung für den Watchdog, Fehler des Webservers im Protokoll sowie deutsche und englische Texte für alle Optionen.
+- Die Prüfung vor dem Hochladen erkennt mehr private Angaben, zum Beispiel MAC Adressen, Koordinaten und weitere Entitäten.
+
 ## 0.5.108 · Grafikverlust behoben und Pakete aktualisiert (26.12.2026)
 
 - Verliert der Browser kurz den Zugriff auf die Grafikkarte, fehlten danach Böden und Wände. Das Dashboard lädt sich jetzt von selbst neu, aber nicht während einer Eingabe und nie im Editor.

@@ -1,15 +1,16 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { ShoppingCart, CalendarDays, House, Box, ArrowUpRight, RefreshCw, WifiOff, Settings2, Lightbulb, DoorOpen, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useSimulationMode } from '../../contexts/SimulationModeContext';
-import { homeWarnings } from '../../services/homeStatus';
+import { homeWarnings, offlineSafetySensors } from '../../services/homeStatus';
 import { readItems, readStored } from '../../services/shopping';
 import { loadStartPage, type StartPage } from '../../services/startPage';
 import { useMobileConnection } from './useMobileConnection';
 import './MobileHome.css';
+import './MobileConnectionLine.css';
 
-// Memoised: its only prop is a stable callback, so HA events on this page do not re-render it.
+// Memoised: its props never change, so HA events on this page do not re-render it.
 const CalendarView = lazy(() => import('../Calendar/CalendarView').then(m => ({ default: memo(m.default) })));
 const NO_STATES = {};
 const HomeWarnings = lazy(() => import('../HomeWarnings'));
@@ -40,8 +41,13 @@ export default function MobileHome() {
     return () => { clearInterval(timer); window.removeEventListener('focus', update); window.removeEventListener('storage', update); };
   }, []);
   const live = ready && status === 'connected';
+  // Once shown, the calendar stays through an interruption, together with an event someone is
+  // entering. A rejected sign-in or a missing setup needs the connection panel instead.
+  const calendarShown = useRef(false);
+  calendarShown.current = calendar && configured && status !== 'auth_error' && (live || calendarShown.current);
   // states is a new object only when the connection publishes (at most once per second).
-  const warnings = useMemo(() => live ? homeWarnings(states) : [], [live, states]);
+  const warnings = useMemo(() => ready ? homeWarnings(states) : [], [ready, states]);
+  const offline = useMemo(() => ready ? offlineSafetySensors(states, now.getTime()).length : 0, [ready, states, now]);
   const { lights, contacts } = useMemo(() => {
     const values = Object.values(states);
     return {
@@ -52,7 +58,7 @@ export default function MobileHome() {
   const dateFormat = useMemo(() => new Intl.DateTimeFormat(language, { weekday: 'long', day: 'numeric', month: 'long' }), [language]);
   const shoppingLocal = selected === 'local';
   const remoteCount = typeof selected === 'string' ? Number(states[selected]?.state) : NaN;
-  const count = shoppingLocal ? localCount : live && Number.isFinite(remoteCount) && remoteCount >= 0 ? remoteCount : undefined;
+  const count = shoppingLocal ? localCount : ready && Number.isFinite(remoteCount) && remoteCount >= 0 ? remoteCount : undefined;
   const statusText = !configured ? txt('Noch nicht verbunden', 'Not connected yet')
     : status === 'auth_error' ? txt('Anmeldung prüfen', 'Check sign-in')
     : live ? txt('Mit deinem Zuhause verbunden', 'Connected to your home')
@@ -88,7 +94,8 @@ export default function MobileHome() {
         <Link className={`mobile-tile status${warnings.length ? ' has-warnings' : ''}`} to="/mobile/status">
           <div className="mobile-tile-top"><House size={27} /><ArrowUpRight size={20} /></div>
           <strong>{txt('Hausstatus', 'Home status')}</strong>
-          <span>{!live ? txt('Status nicht verfügbar', 'Status unavailable') : warnings.length ? txt(`${warnings.length} ${warnings.length === 1 ? 'Hinweis' : 'Hinweise'}`, `${warnings.length} ${warnings.length === 1 ? 'alert' : 'alerts'}`) : txt('Keine aktiven Warnungen', 'No active warnings')}</span>
+          <span>{!ready ? txt('Status nicht verfügbar', 'Status unavailable') : warnings.length ? txt(`${warnings.length} ${warnings.length === 1 ? 'Hinweis' : 'Hinweise'}`, `${warnings.length} ${warnings.length === 1 ? 'alert' : 'alerts'}`) : txt('Keine aktiven Warnungen', 'No active warnings')}
+            {offline > 0 && txt(` · ${offline} ${offline === 1 ? 'Sensor' : 'Sensoren'} offline`, ` · ${offline} ${offline === 1 ? 'sensor' : 'sensors'} offline`)}</span>
           <small>{txt('Warnungen im Detail', 'View warning details')}</small>
         </Link>
         <Link className="mobile-tile board" to="/board">
@@ -100,8 +107,8 @@ export default function MobileHome() {
 
       <section className="mobile-home-summary" aria-label={txt('Zuhause auf einen Blick', 'Home at a glance')}>
         <h2>{txt('Gerade zuhause', 'At home now')}</h2>
-        <div><Lightbulb size={20} /><span>{txt('Lichter eingeschaltet', 'Lights on')}</span><strong>{live ? lights : '—'}</strong></div>
-        <div><DoorOpen size={20} /><span>{txt('Offene Tür-/Fensterkontakte', 'Open door/window sensors')}</span><strong>{live ? contacts : '—'}</strong></div>
+        <div><Lightbulb size={20} /><span>{txt('Lichter eingeschaltet', 'Lights on')}</span><strong>{ready ? lights : '—'}</strong></div>
+        <div><DoorOpen size={20} /><span>{txt('Offene Tür-/Fensterkontakte', 'Open door/window sensors')}</span><strong>{ready ? contacts : '—'}</strong></div>
         <p>{txt('Gemeldete Home-Assistant-Zustände. Nicht vorhandene Sensoren können nicht berücksichtigt werden.', 'Reported Home Assistant states. Devices without sensors cannot be included.')}</p>
       </section>
       <details className="mobile-home-settings"><summary><Settings2 size={18} />{txt('Startseite auf diesem Gerät', 'Start page on this device')}</summary>
@@ -120,13 +127,16 @@ export default function MobileHome() {
       </details>
     </div>
     {calendar && <Suspense fallback={<div className="mobile-home-loading" role="status">{txt('Kalender wird geladen …', 'Loading calendar …')}</div>}>
-      {configured && live ? <CalendarView onClose={close} /> : <section className="mobile-home-unconfigured" role="dialog" aria-modal="true" aria-label={txt('Kalender', 'Calendar')}>
+      {calendarShown.current ? <>
+        <CalendarView onClose={close} connectionShown />
+        {!live && <p className="mobile-connection-line" role="status">{statusText}</p>}
+      </> : <section className="mobile-home-unconfigured" role="dialog" aria-modal="true" aria-label={txt('Kalender', 'Calendar')}>
         <h2>{configured ? txt('Kalender', 'Calendar') : txt('Kalender verbinden', 'Connect calendar')}</h2>
         <p role="status">{configured ? statusText : txt('Verbinde zuerst dieses Gerät mit Home Assistant.', 'Connect this device to Home Assistant first.')}</p>
         {configured ? <button onClick={reconnect}>{txt('Erneut verbinden', 'Reconnect')}</button> : <Link to="/onboarding">{txt('Einrichten', 'Set up')}</Link>}
         <button autoFocus onClick={close}>{txt('Zur Startseite', 'Back to start')}</button>
       </section>}
     </Suspense>}
-    {warningsOpen && <Suspense fallback={<div className="mobile-home-loading" role="status">…</div>}><HomeWarnings states={live ? states : NO_STATES} connection={live ? 'connected' : status === 'connected' ? 'connecting' : status} onClose={close} /></Suspense>}
+    {warningsOpen && <Suspense fallback={<div className="mobile-home-loading" role="status">…</div>}><HomeWarnings states={ready ? states : NO_STATES} connection={ready ? 'connected' : status === 'connected' ? 'connecting' : status} onClose={close} /></Suspense>}
   </main>;
 }

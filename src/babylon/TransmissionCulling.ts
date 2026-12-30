@@ -39,7 +39,10 @@ function screenRect(mesh: AbstractMesh, transform: Matrix, out: ScreenRect): Scr
   return out;
 }
 
-/** The glTF transmission helper uses an explicit list, bypassing normal frustum culling. */
+/**
+ * The glTF transmission helper uses an explicit list, bypassing normal frustum culling.
+ * Only imported objects with refractive glass bring one (the model loads without it).
+ */
 export function optimizeTransmissionPass(scene: Scene): void {
   // Babylon 7's glTF loader attaches this helper without augmenting the Scene type.
   const helper = (scene as Scene & { _transmissionHelper?: TransmissionHelper })._transmissionHelper;

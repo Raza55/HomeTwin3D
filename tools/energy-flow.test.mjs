@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanNames, deviceKinds, energyInPeriod, energyShares, isSupplyName, lampConsumers, matchScore, periodStart, powerWatts, resolveConsumers } from '../src/services/energyFlow.ts';
+import { cleanNames, deviceKinds, energyInPeriod, energyShares, isSupplyName, lampConsumers, matchScore, periodStart, powerWatts, resolveConsumers, watchEnergy } from '../src/services/energyFlow.ts';
 
 const state = (value, unit = 'W', extra = {}) => ({ entity_id: 'x', state: String(value), attributes: { unit_of_measurement: unit, ...extra } });
 
@@ -89,6 +89,53 @@ test('the last 12 months: daily rows for the partial first month, monthly rows a
     ['day', new Date(2025, 9, 2), new Date(2025, 10, 1)],
     ['month', new Date(2025, 10, 1), undefined],
   ]);
+});
+
+test('unreadable statistics reject instead of counting as 0 kWh', async () => {
+  const fails = { request: async () => { throw new Error('Timeout'); } };
+  await assert.rejects(energyInPeriod(fails, ['sensor.plug_tv_energy'], 'day'), /Timeout/);
+  // Long periods come in two parts; one of them alone would be too little.
+  const half = { request: async m => { if (m.period === 'month') throw new Error('Timeout'); return { 'sensor.plug_tv_energy': [{ change: 1 }] }; } };
+  await assert.rejects(energyInPeriod(half, ['sensor.plug_tv_energy'], 'year', new Date(2026, 9, 2, 15)), /Timeout/);
+});
+
+test('energy is refreshed every 5 minutes, and 15 seconds after a failure', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  let fail = false, requests = 0;
+  const ha = { request: async () => { requests++; if (fail) throw new Error('Connection closed'); return { 'sensor.plug_tv_energy': [{ change: requests }] }; } };
+  const reports = [];
+  const stop = watchEnergy(ha, ['sensor.plug_tv_energy'], 'day', values => reports.push(values && values['sensor.plug_tv_energy']));
+  await settle(); assert.deepEqual(reports, [1]);
+  context.mock.timers.tick(299_000); await settle(); assert.equal(requests, 1);
+  fail = true;
+  context.mock.timers.tick(1000); await settle(); assert.deepEqual(reports, [1, null]);
+  context.mock.timers.tick(15_000); await settle(); assert.deepEqual(reports, [1, null, null]);
+  fail = false;
+  context.mock.timers.tick(15_000); await settle(); assert.deepEqual(reports, [1, null, null, 4]);
+  context.mock.timers.tick(15_000); await settle(); assert.equal(requests, 4, 'back to the normal pace');
+  context.mock.timers.tick(285_000);
+  stop(); // while a request is under way
+  await settle();
+  assert.equal(reports.length, 4, 'nothing is reported after the end');
+  context.mock.timers.tick(600_000); await settle(); assert.equal(requests, 5);
+});
+
+test('a Home Assistant that is too slow for the statistics is asked less and less often', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const asked = [];
+  let timeout = 15_000;
+  const ha = { request: () => new Promise((_, reject) => { asked.push(Date.now() / 1000); setTimeout(() => reject(new Error('Timeout')), timeout); }) };
+  const stop = watchEnergy(ha, ['sensor.plug_tv_energy'], 'day', () => {});
+  const pass = async seconds => { for (let i = 0; i < seconds; i++) { context.mock.timers.tick(1000); await settle(); } };
+  await pass(1500);
+  assert.deepEqual(asked, [0, 45, 120, 255, 510, 825, 1140, 1455], 'pauses of 30, 60, 120, 240 and then 300 seconds');
+  timeout = 0; // the connection is gone: nothing reaches Home Assistant, so its return is noticed soon
+  asked.length = 0;
+  await pass(330);
+  stop();
+  assert.deepEqual(asked.slice(0, 3).map((at, i, all) => i ? at - all[i - 1] : 0), [0, 15, 15]);
 });
 
 test('periods start at midnight, on Monday and on the first of the month', () => {

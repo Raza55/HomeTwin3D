@@ -63,9 +63,13 @@ export function sanitizeInstallation(value: unknown): InstallationConfig {
   return result;
 }
 
-/** Values to publish with the shared installation (no LAN addresses: the media proxy target stays local). */
-export function publishableInstallation(): InstallationConfig | undefined {
-  const { entities, location, author, calendarStudent, calendarOwners } = installation;
+/** A coordinate for others: about 1 km is enough for sun and weather and does not name the house. */
+export const coarseCoordinate = (degrees: number) => Math.round(degrees * 100) / 100;
+
+/** Values to publish with the shared installation (no LAN addresses: the media proxy target stays local; readable without login: no exact position). */
+export function publishableInstallation(values: InstallationConfig = installation): InstallationConfig | undefined {
+  const { entities, author, calendarStudent, calendarOwners } = values;
+  const location = values.location && { ...values.location, latitude: coarseCoordinate(values.location.latitude), longitude: coarseCoordinate(values.location.longitude) };
   return hasValues({ entities, location, author, calendarStudent, calendarOwners }) ? { ...(entities ? { entities } : {}), ...(location ? { location } : {}), ...(author ? { author } : {}), ...(calendarStudent ? { calendarStudent } : {}), ...(calendarOwners ? { calendarOwners } : {}) } : undefined;
 }
 

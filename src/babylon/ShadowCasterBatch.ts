@@ -19,6 +19,9 @@ type Snapshot = {
 };
 type Batch = { proxy: Mesh; sources: Mesh[]; snapshots: Snapshot[] };
 
+/** The current batches of each generator, for rebatchSunShadows(). */
+const batchSets = new WeakMap<ShadowGenerator, { outdated(): boolean; dispose(): void }>();
+
 /** Shadow-only batches: original meshes, picking, materials and animations stay intact. */
 export function batchStaticSunShadows(generator: ShadowGenerator): (() => void) | undefined {
   const map = generator.getShadowMap();
@@ -52,6 +55,8 @@ export function batchStaticSunShadows(generator: ShadowGenerator): (() => void) 
     const group = groups.get(key) ?? []; group.push(mesh); groups.set(key, group);
   }
   const batches: Batch[] = [];
+  let dissolved = false;
+  const looks = map.renderList.map(mesh => ({ mesh, material: mesh.material, alpha: mesh.material?.alpha }));
   for (const sources of groups.values()) {
     if (sources.length < 3) continue;
     const snapshots: Snapshot[] = sources.map(mesh => ({ mesh, matrix: mesh.getWorldMatrix().clone(), material: mesh.material,
@@ -120,6 +125,7 @@ export function batchStaticSunShadows(generator: ShadowGenerator): (() => void) 
       if (!deepValid(check.snapshot)) (invalid ??= new Set()).add(check.batch);
     }
     if (!invalid) return;
+    dissolved = true;
     for (let i = batches.length - 1; i >= 0; i--) {
       const batch = batches[i];
       if (!invalid.has(batch)) continue;
@@ -131,6 +137,7 @@ export function batchStaticSunShadows(generator: ShadowGenerator): (() => void) 
   });
   const dispose = () => {
     scene.onBeforeRenderObservable.remove(observer);
+    map.onDisposeObservable.remove(mapDisposed);
     map.onBeforeBindObservable.remove(beforeBind); map.onAfterUnbindObservable.remove(afterUnbind);
     for (const batch of batches) {
       const index = map.renderList?.indexOf(batch.proxy) ?? -1;
@@ -139,6 +146,21 @@ export function batchStaticSunShadows(generator: ShadowGenerator): (() => void) 
     }
     batches.length = 0; deepChecks = [];
   };
-  map.onDisposeObservable.addOnce(dispose);
+  const mapDisposed = map.onDisposeObservable.addOnce(dispose);
+  // A swap that just happened has not dissolved anything yet, hence the look at the materials.
+  batchSets.set(generator, { dispose, outdated: () => dissolved || looks.some(({ mesh, material, alpha }) => mesh.material !== material || material?.alpha !== alpha) });
   return dispose;
+}
+
+/**
+ * Merges the static casters again after a swap of their materials (textured or sketch)
+ * dissolved the batches. Does nothing while the last merge still stands, because merging
+ * copies the vertices of every caster.
+ */
+export function rebatchSunShadows(generator: ShadowGenerator): void {
+  const current = batchSets.get(generator);
+  if (!current?.outdated()) return;
+  current.dispose();
+  batchStaticSunShadows(generator);
+  generator.getShadowMap()?.resetRefreshCounter();
 }

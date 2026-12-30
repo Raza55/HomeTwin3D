@@ -6,7 +6,7 @@ import { Zap, X } from 'lucide-react';
 import type { AppConfig, DisplayConfig, HAState } from '../../types';
 import { EnergyFlowLayer, placeConsumers, type EnergyNode } from '../../babylon/EnergyFlowLayer';
 import { setSketchTransparency } from '../../babylon/ModelLoader';
-import { energyInPeriod, energyShares, lampConsumers, loadEnergyConsumers, powerWatts, resolveConsumers, type EnergyCategory, type EnergyConsumer, type EnergyPeriod, type EnergyPrefs, type EnergyRegistry } from '../../services/energyFlow';
+import { energyShares, lampConsumers, loadEnergyConsumers, powerWatts, resolveConsumers, watchEnergy, type EnergyCategory, type EnergyConsumer, type EnergyPeriod, type EnergyPrefs, type EnergyRegistry } from '../../services/energyFlow';
 import { useMapMarkers } from '../useMapMarkers';
 import { useLanguage } from '../../contexts/LanguageContext';
 import './EnergyFlowView.css';
@@ -35,8 +35,13 @@ const readLayers = (): Layers => {
 
 interface Reading { id: string; watts: number; share: number }
 
+/** Energy (kWh) of a period per consumer; one without an entry has not been read yet. */
+type Usage = Record<string, number | undefined>;
+const NOTHING_READ: Usage = {};
+/** Shown instead of a number that is not known yet. */
+const PENDING = '…';
+
 const POLL_MS = 2000;
-const TODAY_MS = 5 * 60 * 1000;
 /** "now": shares of the current power; the periods: shares of the energy used since the start of the day, week or month. */
 type EnergyMode = 'now' | EnergyPeriod;
 const MODES: EnergyMode[] = ['now', 'day', 'week', 'month', 'quarter', 'half', 'year'];
@@ -66,11 +71,14 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
   const [nodes, setNodes] = useState<EnergyNode[]>([]);
   const [readings, setReadings] = useState<Reading[]>([]);
   const [total, setTotal] = useState(0);
-  const [today, setToday] = useState<Record<string, number>>({});
+  const [usage, setUsage] = useState<{ period: EnergyPeriod; values: Usage; failed: boolean }>({ period: 'day', values: NOTHING_READ, failed: false });
   const [mode, setMode] = useState<EnergyMode>(forcedMode ?? 'now');
   useEffect(() => { if (forcedMode) setMode(forcedMode); }, [forcedMode]);
   const period: EnergyPeriod = mode === 'now' ? 'day' : mode;
   const live = mode === 'now';
+  // What was read for another period says nothing about the chosen one.
+  const today = usage.period === period ? usage.values : NOTHING_READ;
+  const usageFailed = usage.period === period && usage.failed;
   const [error, setError] = useState(false);
   const layer = useRef<EnergyFlowLayer | null>(null);
   const positions = useRef(new Map<string, Vector3>());
@@ -149,12 +157,10 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
   // Energy per consumer since the start of the day, week or month (recorder statistics), refreshed every 5 minutes.
   useEffect(() => {
     if (!connection || !visible?.length) return;
-    let cancelled = false;
-    setToday({});
-    const load = () => energyInPeriod(connection, visible.map(c => c.id), period).then(values => { if (!cancelled) setToday(values); });
-    void load();
-    const timer = setInterval(load, TODAY_MS);
-    return () => { cancelled = true; clearInterval(timer); };
+    return watchEnergy(connection, visible.map(c => c.id), period, values => setUsage(last => values
+      ? { period, values, failed: false }
+      // The last values of the same period stay, with a note that they could not be updated.
+      : { period, values: last.period === period ? last.values : NOTHING_READ, failed: true }));
   }, [connection, visible, period]);
 
   const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes]);
@@ -169,11 +175,18 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
     })),
   ], [nodes]);
 
-  const todayTotal = Object.values(today).reduce((sum, v) => sum + v, 0);
+  // Undefined until every shown consumer has been read: a part would look like the whole.
+  const todayTotal = useMemo(() => (visible ?? []).reduce<number | undefined>((sum, c) => {
+    const energy = today[c.id];
+    return sum === undefined || energy === undefined ? undefined : sum + energy;
+  }, 0), [visible, today]);
+  const todayText = todayTotal === undefined ? PENDING : formatEnergy(todayTotal, language);
+  const sharesKnown = live || todayTotal !== undefined;
   // Rows, shares and room bar follow the chosen view: current power, or the energy of the period.
   const rows = useMemo(() => readings.map(r => {
-    const energy = today[r.id] ?? 0;
-    return { id: r.id, watts: r.watts, energy, value: live ? r.watts : energy, share: live ? r.share : todayTotal > 0 ? Math.round(energy / todayTotal * 100) : 0 };
+    const energy = today[r.id];
+    return { id: r.id, watts: r.watts, energy, known: live || energy !== undefined, value: live ? r.watts : energy ?? 0,
+      share: live ? r.share : todayTotal ? Math.round((energy ?? 0) / todayTotal * 100) : 0 };
   }).sort((a, b) => b.value - a.value), [readings, today, live, todayTotal]);
   const rooms = useMemo(() => {
     const map = new Map<string, { name: string; color: string; value: number }>();
@@ -186,9 +199,10 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
   }, [rows, nodeById]);
   const roomTotal = rooms.reduce((sum, r) => sum + r.value, 0);
   const format = (value: number) => live ? formatWatts(value, language) : formatEnergy(value, language);
+  const roomShare = (value: number) => sharesKnown ? `${roomTotal ? Math.round(value / roomTotal * 100) : 0} %` : PENDING;
 
   // The 3D view shows the chosen mode too: orbs, lines and labels follow the current power or the period's energy.
-  const byId = useMemo(() => new Map(rows.map(r => [r.id, { ...r, active: live ? r.watts >= 1 : r.energy >= .005 }])), [rows, live]);
+  const byId = useMemo(() => new Map(rows.map(r => [r.id, { ...r, active: live ? r.watts >= 1 : (r.energy ?? 0) >= .005 }])), [rows, live]);
   const latest = useRef(byId); latest.current = byId;
   useEffect(() => {
     // The layer animates consumers with at least 1 "W"; in a period that means energy was used.
@@ -199,13 +213,13 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
     <>
       {/* Label sources for the marker layer (rasterised, parked off screen). */}
       <div className="energy-labels" aria-hidden>
-        <div ref={el => { labels.current.hub = el; }} className="energy-label hub"><Zap size={12} />{t('energy.supply')} · {live ? formatWatts(total, language) : formatEnergy(todayTotal, language)}</div>
+        <div ref={el => { labels.current.hub = el; }} className="energy-label hub"><Zap size={12} />{t('energy.supply')} · {live ? formatWatts(total, language) : todayText}</div>
         {nodes.map(node => {
           const r = byId.get(node.id);
           const active = !!r && r.active;
           return (
             <div key={node.id} ref={el => { labels.current[node.id] = el; }} className={`energy-label${active ? '' : ' idle'}`} style={{ ['--energy-color' as string]: node.color }}>
-              <span className="energy-dot" />{node.name}<b>{r ? format(r.value) : '–'}</b>{active && r!.share > 0 && <small>{r!.share} %</small>}
+              <span className="energy-dot" />{node.name}<b>{r ? r.known ? format(r.value) : PENDING : '–'}</b>{active && sharesKnown && r!.share > 0 && <small>{r!.share} %</small>}
             </div>
           );
         })}
@@ -222,8 +236,9 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
             : !consumers.length && !lamps.length ? <p className="energy-empty">{t('energy.none')}</p> : <>
               <div className="energy-totals">
                 <div><span>{t('energy.now')}</span><strong>{formatWatts(total, language)}</strong></div>
-                <div><span>{t(`energy.since.${period}`)}</span><strong>{formatEnergy(todayTotal, language)}</strong></div>
+                <div><span>{t(`energy.since.${period}`)}</span><strong>{todayText}</strong></div>
               </div>
+              {usageFailed && <p className="energy-note" role="status">{t('energy.usageFailed')}</p>}
               <div className="energy-periods" role="group" aria-label={t('energy.period')}>
                 {MODES.map(m => <button key={m} type="button" className={m === mode ? 'active' : ''} aria-pressed={m === mode} onClick={() => setMode(m)}>{t(`energy.period.${m}`)}</button>)}
               </div>
@@ -233,11 +248,11 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
                   <input type="checkbox" checked={layers.lamps} disabled={!layers.light} onChange={e => changeLayers({ lamps: e.target.checked })} />{t('energy.layer.lamps')}
                 </label>}
               </div>
-              <div className="energy-rooms" role="img" aria-label={rooms.map(r => `${r.name} ${roomTotal ? Math.round(r.value / roomTotal * 100) : 0} %`).join(', ')}>
+              <div className="energy-rooms" role="img" aria-label={rooms.map(r => `${r.name} ${roomShare(r.value)}`).join(', ')}>
                 {rooms.filter(r => r.value > 0).map(r => <span key={r.name} style={{ flexGrow: r.value, background: r.color }} title={`${r.name} · ${format(r.value)}`} />)}
               </div>
               <ul className="energy-legend">
-                {rooms.map(r => <li key={r.name}><span className="energy-dot" style={{ background: r.color }} />{r.name}<b>{roomTotal ? Math.round(r.value / roomTotal * 100) : 0} %</b></li>)}
+                {rooms.map(r => <li key={r.name}><span className="energy-dot" style={{ background: r.color }} />{r.name}<b>{roomShare(r.value)}</b></li>)}
               </ul>
               <ol className="energy-list">
                 {rows.map(r => {
@@ -248,7 +263,7 @@ export default function EnergyFlowView({ scene, config, connection, states, disp
                     <li key={r.id} className={r.value > (live ? 1 : 0) ? '' : 'idle'} title={`${node.roomName} · ${t(`energy.place.${node.source}`)}`}>
                       <span className="energy-dot" style={{ background: node.color }} />
                       <span className="energy-name">{node.name}<small>{node.roomName}{note}</small></span>
-                      <span className="energy-value">{format(r.value)}<small>{r.share} %</small></span>
+                      <span className="energy-value">{r.known ? format(r.value) : PENDING}{sharesKnown && <small>{r.share} %</small>}</span>
                       <span className="energy-bar"><span style={{ width: `${r.share}%`, background: node.color }} /></span>
                     </li>
                   );

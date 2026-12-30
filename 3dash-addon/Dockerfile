@@ -3,7 +3,6 @@
 # Releases are prebuilt by .github/workflows/addon-image.yml (config.yaml
 # `image:`), so Home Assistant only downloads them. This file also builds
 # locally (Supervisor fallback, docker build).
-ARG BUILD_ARCH=amd64
 
 # Stage 1: build the web app once on the build machine itself: its output is
 # the same for every architecture, so no emulated (slow) ARM build is needed.
@@ -28,8 +27,10 @@ RUN npm run build -- --mode addon
 # work on the Home Assistant host for every request.
 RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \) -size +1k -exec gzip -9 -k {} +
 
-# Stage 2: serve with nginx on the HA base image of the target architecture.
-FROM ghcr.io/home-assistant/${BUILD_ARCH}-base:3.20
+# Stage 2: serve with nginx on the HA base image (one tag for every architecture).
+# Alpine 3.24 gets security updates until June 2028. CI reads this line and checks
+# nginx.conf and the services in the same image (.github/workflows/ci.yml).
+FROM ghcr.io/home-assistant/base:3.24
 
 RUN apk add --no-cache nginx nodejs
 
@@ -54,3 +55,8 @@ COPY kalo-api.mjs /opt/hometwin/kalo-api.mjs
 COPY kalo-login-flow.mjs /opt/hometwin/kalo-login-flow.mjs
 COPY kalo-api-run.sh /etc/services.d/kalo-api/run
 RUN chmod +x /etc/services.d/kalo-api/run
+
+# Tells Home Assistant when the web server hangs: with the watchdog of the add-on switched on
+# it is restarted then. The build stamp is part of the image, so this also works without any data.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=60s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8099/version.json"]

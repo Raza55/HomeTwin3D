@@ -88,7 +88,7 @@
 }
 .walkthrough-buttons { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
 .walkthrough-buttons button { min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font-size: 19px; touch-action: none; cursor: pointer; }
-.walkthrough-buttons button:active { background: var(--accent); color: #fff; }
+.walkthrough-buttons button:active { background: var(--accent); color: var(--on-accent); }
 .dashboard-render-toggle button:disabled { opacity: .4; cursor: default; }
 .dashboard > canvas:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 

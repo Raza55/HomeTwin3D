@@ -4,6 +4,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { AppConfig, HAState } from '../types';
 import { getActiveHAConnection } from '../services/haWebSocket';
+import { registryList } from '../services/haRegistry';
 import { batteryWarnings, type BatteryRegistryEntry } from '../services/batteryWarning';
 import { WATER_LEAK_SENSORS } from '../services/waterLeak';
 import { useMapMarkers } from './useMapMarkers';
@@ -18,10 +19,11 @@ export default function BatteryWarningMarkers({ scene, config, states, connected
   const [registry, setRegistry] = useState<BatteryRegistryEntry[]>([]);
   const refs = useRef<Record<string, HTMLSpanElement | null>>({});
   useEffect(() => {
-    if (!connected || registryOverride) return;
+    const connection = getActiveHAConnection();
+    if (!connected || registryOverride || !connection) return;
     let cancelled = false;
-    void getActiveHAConnection()?.request({ type: 'config/entity_registry/list' }).then(result => {
-      if (!cancelled && Array.isArray(result)) setRegistry(result);
+    void registryList<BatteryRegistryEntry>(connection, 'entity').then(entries => {
+      if (!cancelled) setRegistry(entries);
     }).catch(() => { if (!cancelled) setRegistry([]); });
     return () => { cancelled = true; };
   }, [connected, registryOverride, config]);

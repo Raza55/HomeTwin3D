@@ -39,7 +39,6 @@ echo '{"build":"ci"}' > /var/www/html/version.json
 echo '//' > /var/www/html/sw.js
 echo '//' > /var/www/html/assets/app.js
 echo '<svg xmlns="http://www.w3.org/2000/svg"/>' > /var/www/html/favicon.svg
-nginx -t
 
 # The run scripts read the add-on options from the Supervisor.
 cat > /tmp/supervisor.mjs <<'EOF'
@@ -57,6 +56,8 @@ export SUPERVISOR_API=http://127.0.0.1:8199 SUPERVISOR_TOKEN=ci
 
 # Start on an empty config folder, except for the leftover of a cut off upload.
 mkdir -p /config/shared-tmp
+# The syntax check needs the upload folder, which run.sh creates before it starts nginx.
+nginx -t
 echo leftover > /config/shared-tmp/0000000001
 start() { bashio "$ADDON/run.sh" > "$LOG" 2>&1 & SERVER=$!; wait_for "$BASE/version.json"; }
 stop() { kill "$SERVER"; wait "$SERVER" || true; }

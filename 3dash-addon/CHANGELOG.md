@@ -3,6 +3,14 @@
 
 Die letzten 10 Versionen, alle weiteren stehen im [vollständigen Verlauf](https://github.com/Raza55/HomeTwin3D/blob/main/CHANGELOG.md).
 
+## 0.5.111
+
+**Fernseher, Zuordnung und Modellimport in der gewählten Sprache** (31.12.2026)
+
+- Der Fernseher im 3D Modell zeigt Status, Quelle und Hinweise in der gewählten Sprache und wechselt beim Umstellen sofort.
+- Auf Englisch erscheinen jetzt auch die Lichtquellen aus Blender, die Begründungen der Zuordnungsvorschläge, die Steuerung der Waschmaschine im Zuordnungsassistenten und die Fehlermeldungen beim Laden von Modellen und Zuordnungen.
+- Einige Fehlermeldungen zu Waschmaschine, Trockner und Türschloss standen auch in der deutschen Ansicht auf Englisch. Sie sind dort jetzt deutsch.
+
 ## 0.5.110
 
 **Popups in der gewählten Sprache** (31.12.2026)
@@ -156,10 +164,3 @@ Die letzten 10 Versionen, alle weiteren stehen im [vollständigen Verlauf](https
 - Module, die nur Funktionen registrieren (Animationen, Picking, Glow, Kanten, Bounding Boxes und weitere), sind gesammelt in `src/babylon/babylonSideEffects.ts` eingebunden. Die Kartenmarker haben einen eigenen WGSL Shader für WebGPU.
 - Das Add-on Image komprimiert Textdateien schon beim Build (`gzip -9`); Nginx liefert sie mit `gzip_static` aus und rechnet nicht mehr bei jeder Anfrage.
 - PC Bildschirmhelfer (`tools/pc-screen`): neuer MQTT Schalter **Screenshots** am selben Gerät. Er ist nach der Einrichtung aus, der Zustand bleibt über Neustarts erhalten; die Kamera ist nur verfügbar, solange der Helfer läuft und Bilder liefert.
-
-## 0.5.101
-
-**Rollo per langem Druck fahren** (23.11.2026)
-
-- Ein langer Druck auf ein Rollo im 3D-Modell fährt es direkt: ein geschlossenes Rollo öffnet, ein offenes oder teilweise offenes schließt, ein fahrendes hält an. Das gilt für Maus und Touch; ein kurzer Tipp öffnet weiterhin das Rollo-Popup, Ziehen dreht wie bisher die Kamera.
-- Der Marker eines Rollos entscheidet beim langen Druck nach derselben Regel, die jetzt die Position vor dem Zustandstext berücksichtigt. Ein Regressionstest (`test:cover`) sichert die Richtungsentscheidung ab.

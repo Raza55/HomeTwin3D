@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.5.111 · Fernseher, Zuordnung und Modellimport in der gewählten Sprache (31.12.2026)
+
+- Der Fernseher im 3D Modell zeigt Status, Quelle und Hinweise in der gewählten Sprache und wechselt beim Umstellen sofort.
+- Auf Englisch erscheinen jetzt auch die Lichtquellen aus Blender, die Begründungen der Zuordnungsvorschläge, die Steuerung der Waschmaschine im Zuordnungsassistenten und die Fehlermeldungen beim Laden von Modellen und Zuordnungen.
+- Einige Fehlermeldungen zu Waschmaschine, Trockner und Türschloss standen auch in der deutschen Ansicht auf Englisch. Sie sind dort jetzt deutsch.
+
 ## 0.5.110 · Popups in der gewählten Sprache (31.12.2026)
 
 - Die Popups für Lampen, Lampengruppen, Rollos, Lüfter, Lautsprecher, Kaffeemaschine, Saugroboter, Türen, Haushaltsgeräte, Hue Sync, TV Dial und IT erscheinen auf Englisch, wenn Englisch eingestellt ist. Bisher waren sie immer deutsch. Die deutschen Texte bleiben unverändert.

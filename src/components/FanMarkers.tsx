@@ -76,19 +76,19 @@ export default function FanMarkers({ scene, config, states, connected, open, onO
   };
   return <>{objects.map(o => {
     if (o.statusIndicator) return statusIndicatorActive(o, states[o.entityId], connected)
-      ? <div key={o.id} ref={el => { refs.current[o.id] = el; }} className="fan-map-marker smoke-map-marker" role="status" title={o.label}><Cigarette size={22}/><span>Rauch erkannt</span></div> : null;
+      ? <div key={o.id} ref={el => { refs.current[o.id] = el; }} className="fan-map-marker smoke-map-marker" role="status" title={o.label}><Cigarette size={22}/><span>{t('popup.fans.smoke')}</span></div> : null;
     const value = fanState(states[o.entityId], connected);
     return <button key={o.id} ref={el => { refs.current[o.id] = el; }} className={`fan-map-marker ${value.on ? 'is-on' : ''}`}
-      title={`${o.label} · ${!o.entityId ? 'Zuordnen' : !value.available ? 'Nicht verfügbar' : value.on ? `${value.percentage ?? '–'} %` : 'Aus'}`}
-      aria-label={`${o.label} steuern`} aria-expanded={open === o.id} aria-haspopup="dialog"
+      title={`${o.label} · ${!o.entityId ? t('popup.assign') : !value.available ? t('modal.unavailable') : value.on ? t('popup.percent', { value: value.percentage ?? '–' }) : t('common.off')}`}
+      aria-label={t('popup.control', { name: o.label })} aria-expanded={open === o.id} aria-haspopup="dialog"
       onClick={() => o.entityId ? onOpen(open === o.id ? null : o.id) : onAssign(o.id)}>
-      <Fan size={22}/>{value.on && <span>{value.percentage ?? '–'} %</span>}{!o.entityId && <span>+</span>}
+      <Fan size={22}/>{value.on && <span>{t('popup.percent', { value: value.percentage ?? '–' })}</span>}{!o.entityId && <span>+</span>}
     </button>;
-  })}{current && state && <section ref={panel} className="fan-popup" role="dialog" aria-label={`${current.label} steuern`}>
-    <header><Fan size={20}/><strong>{current.label}</strong><button aria-label="Lüfter zuordnen" onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={16}/></button><button aria-label="Lüftersteuerung schließen" onClick={() => onOpen(null)}><X size={18}/></button></header>
-    <p>{!state.available ? 'Nicht verfügbar' : state.on ? `An · ${state.percentage ?? '–'} %` : 'Aus'}</p>
-    <div className="fan-power"><button disabled={!state.available || busy} aria-pressed={state.on} onClick={() => void send('turn_on')}>An</button><button disabled={!state.available || busy} aria-pressed={state.available && !state.on} onClick={() => void send('turn_off')}>Aus</button></div>
-    {state.supportsSpeed && <label>Stärke <output>{draft ?? state.percentage ?? 0} %</output><input aria-label="Lüfterstärke" type="range" min={0} max={100} step={state.step} value={draft ?? state.percentage ?? 0} disabled={busy}
+  })}{current && state && <section ref={panel} className="fan-popup" role="dialog" aria-label={t('popup.control', { name: current.label })}>
+    <header><Fan size={20}/><strong>{current.label}</strong><button aria-label={t('popup.fans.assign')} onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={16}/></button><button aria-label={t('popup.fans.close')} onClick={() => onOpen(null)}><X size={18}/></button></header>
+    <p>{!state.available ? t('modal.unavailable') : state.on ? t('popup.onLevel', { level: state.percentage ?? '–' }) : t('common.off')}</p>
+    <div className="fan-power"><button disabled={!state.available || busy} aria-pressed={state.on} onClick={() => void send('turn_on')}>{t('popup.on')}</button><button disabled={!state.available || busy} aria-pressed={state.available && !state.on} onClick={() => void send('turn_off')}>{t('common.off')}</button></div>
+    {state.supportsSpeed && <label>{t('popup.fans.speed')} <output>{t('popup.percent', { value: draft ?? state.percentage ?? 0 })}</output><input aria-label={t('popup.fans.speedLabel')} type="range" min={0} max={100} step={state.step} value={draft ?? state.percentage ?? 0} disabled={busy}
       onChange={e => setDraft(Number(e.target.value))}
       onPointerUp={e => void send('set_percentage', Number(e.currentTarget.value))}
       onPointerCancel={() => setDraft(null)}

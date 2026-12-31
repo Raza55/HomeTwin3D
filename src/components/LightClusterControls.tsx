@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 import type { HAState } from '../types';
 import { isEnsis, ensisChannel } from '../services/lightClusters';
+import { useTranslation } from '../contexts/LanguageContext';
 import LightQuickControls from './LightQuickControls';
 import './LightClusterControls.css';
 
@@ -20,6 +21,7 @@ function hs(s:HAState|null):[number,number] {
   return [d ? ((max===r?(g-b)/d:max===g?(b-r)/d+2:(r-g)/d+4)*60+360)%360:0,max?d/max*100:0];
 }
 export default function LightClusterControls({members,label,onCommand,onMore,...props}:Props){
+  const t=useTranslation();
   const [selected,setSelected]=useState<string|null>(null);
   const [whiteMode,setWhiteMode]=useState(false);
   const [draft,setDraft]=useState<Record<string,[number,number]>>({});
@@ -60,7 +62,7 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
     pending.current=true;setBusy(true);setError('');
     setDraft(d=>({...d,...Object.fromEntries(values.map(v=>[v.entityId,v.value]))}));
     const results=await Promise.allSettled(values.map(v=>onCommand(v.entityId,'turn_on',{hs_color:v.value})));
-    if(results.some(r=>r.status==='rejected'))setError('Nicht alle Farben wurden übernommen. Bitte erneut versuchen.');
+    if(results.some(r=>r.status==='rejected'))setError(t('popup.group.colourFailed'));
     setDraft(d=>{const next={...d};values.forEach(v=>delete next[v.entityId]);return next;});
     pending.current=false;setBusy(false);
   };
@@ -72,16 +74,17 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
     const value:[number,number]=[Math.round((Math.atan2(x,-y)*180/Math.PI+360)%360),Math.round(Math.min(100,Math.hypot(x,y)/62*100))];
     dragValue.current=value;setDraft(d=>({...d,[dragging.current!]:value}));
   };
+  const lampName=(m:ClusterMember,i:number)=>isEnsis(m.label)?t(ensisChannel(m.label)):`Spot ${i+1}`;
   return <LightQuickControls {...props} label={current?current.label:label} state={current?current.state:group} onMore={()=>onMore((current??base[0]).entityId)} onCommand={command} hideColors hideTemperature={!whiteMode}>
-    <div className="cluster-members" aria-label="Leuchten auswählen"><button className={!selected?'active':''} onClick={()=>setSelected(null)}>Alle {members.length}</button>{members.map((m,i)=>{const missing=available(m.state)?'':' · nicht erreichbar';return <button key={m.entityId} className={`${selected===m.entityId?'active':''} ${missing?'is-missing':''}`} title={m.label+missing} aria-label={(isEnsis(m.label)?`${ensisChannel(m.label)} einzeln bedienen`:`Spot ${i+1} einzeln bedienen`)+missing} onClick={()=>setSelected(m.entityId)}>{isEnsis(m.label)?ensisChannel(m.label):i+1}</button>;})}</div>
-    {props.connected&&ready.length>0&&ready.length<members.length&&<p className="cluster-missing" role="status">{ready.length} von {members.length} erreichbar</p>}
-    <div className="cluster-tabs"><button className={!whiteMode?'active':''} onClick={()=>setWhiteMode(false)}>Farbe</button><button className={whiteMode?'active':''} onClick={()=>setWhiteMode(true)}>Weiß</button></div>
-    {!whiteMode && <><div ref={disk} className="cluster-wheel" aria-label="Runder Farbverlauf der Spots">
+    <div className="cluster-members" aria-label={t('popup.group.select')}><button className={!selected?'active':''} onClick={()=>setSelected(null)}>{t('popup.group.all',{count:members.length})}</button>{members.map((m,i)=>{const missing=available(m.state)?'':` · ${t('popup.group.unreachable')}`;return <button key={m.entityId} className={`${selected===m.entityId?'active':''} ${missing?'is-missing':''}`} title={m.label+missing} aria-label={t('popup.group.controlOne',{name:lampName(m,i)})+missing} onClick={()=>setSelected(m.entityId)}>{isEnsis(m.label)?t(ensisChannel(m.label)):i+1}</button>;})}</div>
+    {props.connected&&ready.length>0&&ready.length<members.length&&<p className="cluster-missing" role="status">{t('popup.group.reachable',{count:ready.length,total:members.length})}</p>}
+    <div className="cluster-tabs"><button className={!whiteMode?'active':''} onClick={()=>setWhiteMode(false)}>{t('modal.color')}</button><button data-action="white" className={whiteMode?'active':''} onClick={()=>setWhiteMode(true)}>{t('popup.group.white')}</button></div>
+    {!whiteMode && <><div ref={disk} className="cluster-wheel" aria-label={t('popup.group.wheel')}>
       {colors.map(({m,h,s,i})=>{
         // Spread overlapping handles, preserving their actual colour values.
         const {x,y}=handles[i];
         return <button key={m.entityId} className={`cluster-handle ${selected===m.entityId?'selected':''}`} style={{left:Math.max(12,Math.min(148,x)),top:Math.max(12,Math.min(148,y)),background:`hsl(${h} ${s}% 55%)`}}
-          role="slider" aria-label={isEnsis(m.label)?`Farbpunkt ${ensisChannel(m.label)}`:`Farbpunkt Spot ${i+1}`} aria-valuemin={0} aria-valuemax={359} aria-valuenow={h} aria-valuetext={`${h} Grad, ${s} Prozent Sättigung`}
+          role="slider" aria-label={t('popup.group.handle',{name:lampName(m,i)})} aria-valuemin={0} aria-valuemax={359} aria-valuenow={h} aria-valuetext={t('popup.group.handleValue',{hue:h,saturation:s})}
           disabled={!props.connected||!available(m.state)||!colorCapable(m.state)||busy}
           onPointerDown={e=>{e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);dragging.current=m.entityId;dragStart.current={x:e.clientX,y:e.clientY};moved.current=false;dragValue.current=[h,s];setSelected(m.entityId);props.onPin();}}
           onPointerMove={move} onPointerUp={e=>{if(!dragging.current)return;const entityId=dragging.current;dragging.current=null;e.currentTarget.releasePointerCapture(e.pointerId);if(moved.current)void applyColors([{entityId,value:dragValue.current}]);}}
@@ -89,9 +92,9 @@ export default function LightClusterControls({members,label,onCommand,onMore,...
           onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();const step=e.shiftKey?10:1;const value:[number,number]=[e.key==='ArrowLeft'?(h-step+360)%360:e.key==='ArrowRight'?(h+step)%360:h,e.key==='ArrowUp'?Math.min(100,s+step):e.key==='ArrowDown'?Math.max(0,s-step):s];setSelected(m.entityId);void applyColors([{entityId:m.entityId,value}]);}}>{i+1}</button>;
       })}
     </div>
-    <div className="cluster-gradient" style={{background:stops.length>1?`linear-gradient(90deg,${stops.join(',')})`:stops[0]}} aria-label="Farbverlauf in Spot-Reihenfolge"/>
-    <div className="cluster-presets"><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map((m,i)=>({entityId:m.entityId,value:[(35-i/Math.max(1,ready.length-1)*165+360)%360,85]})))}>Warm → Blau</button><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map(m=>({entityId:m.entityId,value:hs((current&&available(current.state)?current:ready[0]).state)})))}>Gleiche Farbe</button></div>
-    <p className="cluster-hint">Farbpunkte ziehen · Mitte = Weiß</p></>}
+    <div className="cluster-gradient" style={{background:stops.length>1?`linear-gradient(90deg,${stops.join(',')})`:stops[0]}} aria-label={t('popup.group.gradient')}/>
+    <div className="cluster-presets"><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map((m,i)=>({entityId:m.entityId,value:[(35-i/Math.max(1,ready.length-1)*165+360)%360,85]})))}>{t('popup.group.warmToBlue')}</button><button disabled={!props.connected||!ready.length||!color||busy} onClick={()=>void applyColors(ready.map(m=>({entityId:m.entityId,value:hs((current&&available(current.state)?current:ready[0]).state)})))}>{t('popup.group.sameColour')}</button></div>
+    <p className="cluster-hint">{t('popup.group.hint')}</p></>}
     {error&&<p className="light-quick-error" role="alert">{error}</p>}
   </LightQuickControls>;
 }

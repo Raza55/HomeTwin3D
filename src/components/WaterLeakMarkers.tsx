@@ -7,10 +7,12 @@ import { useMapMarkers } from './useMapMarkers';
 import { WATER_LEAK_SENSORS, waterLeakActive } from '../services/waterLeak';
 import './WaterLeakMarkers.css';
 import { useEntityStatesVersion } from '../services/entityStateSignal';
+import { useTranslation } from '../contexts/LanguageContext';
 
 export default function WaterLeakMarkers({ scene, config, states, connected }: {
   scene: Scene; config: AppConfig; states: Record<string, HAState>; connected: boolean;
 }) {
+  const t = useTranslation();
   useEntityStatesVersion(WATER_LEAK_SENSORS.map(sensor => sensor.entityId));
   const refs = useRef<Record<string, HTMLDivElement | null>>({});
   const active = WATER_LEAK_SENSORS.filter(sensor => waterLeakActive(states[sensor.entityId], connected));
@@ -40,6 +42,6 @@ export default function WaterLeakMarkers({ scene, config, states, connected }: {
   }, [config, activeKey]);
   return <>{active.map(sensor => <div key={sensor.entityId} ref={el => { refs.current[sensor.entityId] = el; }}
     className="water-leak-marker" role="alert" style={{ display: 'none' }}>
-    <Droplets size={23}/><strong>Wasserleck erkannt</strong><span>{sensor.location}</span>
+    <Droplets size={23}/><strong>{t('popup.warning.waterLeak')}</strong><span>{t(sensor.location)}</span>
   </div>)}</>;
 }

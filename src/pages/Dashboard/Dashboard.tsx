@@ -121,7 +121,7 @@ import LightModal from '../../components/LightModal';
 import LightQuickControls from '../../components/LightQuickControls';
 import LightClusterControls from '../../components/LightClusterControls';
 import LightClusterMarkers from '../../components/LightClusterMarkers';
-import { quickLightCluster, lightMappingTargets, isEnsis } from '../../services/lightClusters';
+import { quickLightCluster, lightClusterName, lightMappingTargets } from '../../services/lightClusters';
 import RemoteModal from '../../components/RemoteModal';
 import BlindModal from '../../components/BlindQuickControls';
 import BlindMarkers from '../../components/BlindMarkers';
@@ -2603,7 +2603,7 @@ export default function Dashboard() {
   return (
     <div className="dashboard-wrapper">
       <div className="dashboard">
-        <canvas ref={canvasRef} tabIndex={0} aria-label="3D-Wohnung" onPointerLeave={leaveQuick} onWheel={closeQuick} />
+        <canvas ref={canvasRef} tabIndex={0} aria-label={t('dashboard.plan')} onPointerLeave={leaveQuick} onWheel={closeQuick} />
         {graphicsLost
           // Reloading only the model would build a new engine on the same lost canvas.
           ? <ModelLoadOverlay phase="graphics" onRetry={() => window.location.reload()} />
@@ -2721,15 +2721,15 @@ export default function Dashboard() {
           />
         )}
 
-        {navigationMode !== 'normal' && !dayDemoController && <div className="walkthrough-controls" aria-label="Rundgang-Steuerung">
+        {navigationMode !== 'normal' && !dayDemoController && <div className="walkthrough-controls" aria-label={t('dashboard.walkBar')}>
           <span><strong>{t(`dashboard.nav.${navigationMode}`)}</strong> · {window.matchMedia('(any-pointer: fine)').matches
-            ? <>WASD / Pfeiltasten · Rechts ziehen: umsehen{navigationMode === 'fly' ? ' · Q/E: ab/auf' : ' · Tür anklicken: öffnen/schließen'} · Esc: Normal</>
+            ? t(`dashboard.navMouse.${navigationMode}`)
             : t(`dashboard.navTouch.${navigationMode}`)}</span>
           <div className="walkthrough-buttons">
-            {([['KeyA', '←', 'Links'], ['KeyW', '↑', 'Vorwärts'], ['KeyS', '↓', 'Rückwärts'], ['KeyD', '→', 'Rechts'], ...(navigationMode === 'fly' ? [['KeyQ', '−', 'Abwärts'], ['KeyE', '+', 'Aufwärts']] : [])]).map(([key, icon, label]) => <button key={key} aria-label={label}
+            {([['KeyA', '←', 'common.left'], ['KeyW', '↑', 'dashboard.navKey.forward'], ['KeyS', '↓', 'dashboard.navKey.back'], ['KeyD', '→', 'common.right'], ...(navigationMode === 'fly' ? [['KeyQ', '−', 'dashboard.navKey.down'], ['KeyE', '+', 'dashboard.navKey.up']] : [])]).map(([key, icon, label]) => <button key={key} aria-label={t(label)}
               onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); canvasRef.current?.focus({ preventScroll: true }); walkthroughRef.current?.keys.add(key); }}
               onPointerUp={() => walkthroughRef.current?.keys.delete(key)} onPointerCancel={() => walkthroughRef.current?.keys.delete(key)} onLostPointerCapture={() => walkthroughRef.current?.keys.delete(key)}>{icon}</button>)}
-            <button onClick={() => changeNavigationMode('normal')} aria-label="Rundgang beenden">×</button>
+            <button onClick={() => changeNavigationMode('normal')} aria-label={t('dashboard.walkBarClose')}>×</button>
           </div>
         </div>}
 
@@ -2750,7 +2750,7 @@ export default function Dashboard() {
         /></Suspense>}
 
         {quickLight && quickMembers.length > 1 && <LightClusterControls key={quickMembers.map(l=>l.entityId).join('|')}
-          label={isEnsis(quickMembers[0].label) ? 'Ensis · Tisch & Decke' : quickMembers[0].group ? configRef.current?.lightGroups?.find(g=>g.id===quickMembers[0].group)?.name ?? 'Leuchtengruppe' : /kueche|küche/i.test(quickMembers[0].label) ? 'Küchenspots' : 'Spotgruppe'}
+          label={lightClusterName(quickMembers[0], configRef.current?.lightGroups, t)}
           syncLocked={quickMembers.some(l=>isHueSyncLocked(l.entityId,lastStatesRef.current))}
           syncControls={quickMembers.some(l=>isHueSyncMember(l.entityId)) && <HueSyncControls states={lastStatesRef.current} connected={haStatus === 'connected'} getConnection={()=>haRef.current} getStates={()=>lastStatesRef.current} onContinue={closeQuick}/>}
           members={quickMembers.map(l=>({entityId:l.entityId,label:l.label,state:lastStatesRef.current[l.entityId]??null}))}

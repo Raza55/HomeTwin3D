@@ -1,3 +1,6 @@
+/** Text lookup of the chosen language, see contexts/LanguageContext.tsx. */
+export type Translate = (key: string, params?: Record<string, string | number>) => string;
+
 export interface LightSize {
   diameter?: number;
   width?: number;

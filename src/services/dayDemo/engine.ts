@@ -5,13 +5,13 @@
  */
 import type { CastEntity, CastLight, DayDemoCast, RoomRole } from './cast.ts';
 import {
-  STORY, CHAPTERS, DAY_LENGTH, paceAt, weatherAt, virtualToClock, clockLabel, pick,
-  type Chapter, type DemoWeather, type LightTarget, type ScreenKind, type StoryAction, type Text, type TVMode,
+  STORY, CHAPTERS, DAY_LENGTH, SWATCH_NAMES, paceAt, weatherAt, virtualToClock, clockLabel, pick,
+  type Chapter, type DemoWeather, type LightTarget, type ScreenKind, type StoryAction, type Swatch, type Text, type TVMode,
 } from './story.ts';
 
 export type BoardControlRequest =
   /** `candidates`: lamps that fit, best first (the dashboard taps the first single lamp in view). */
-  | { kind: 'light'; entityId: string; candidates: string[]; swatch?: string; kelvin?: number; brightness: number }
+  | { kind: 'light'; entityId: string; candidates: string[]; swatch?: Swatch; kelvin?: number; brightness: number }
   | { kind: 'blinds'; entityId: string; position: number }
   | { kind: 'tv'; choice: string }
   | { kind: 'pc' };
@@ -565,8 +565,8 @@ export class DayDemoEngine {
       this.transitions.delete(`light:${lamp.entityId}`);
       if (!this.seeking && this.hooks.control) this.hooks.control({ kind: 'light', entityId: lamp.entityId, candidates: lamps.map(l => l.entityId), swatch: action.swatch, kelvin: action.kelvin, brightness: action.brightness });
       else this.hooks.setState(lamp.entityId, 'on', this.lightAttrs(lamp, action.brightness, action.kelvin, action.hue, action.hue !== undefined ? 70 : undefined));
-      const what = action.swatch ?? `${action.kelvin} K`;
-      return this.addLog('palette', { de: `Board: Lampe → ${what}, ${action.brightness} %`, en: `Board: lamp → ${what}, ${action.brightness} %` });
+      const what = action.swatch ? SWATCH_NAMES[action.swatch] : { de: `${action.kelvin} K`, en: `${action.kelvin} K` };
+      return this.addLog('palette', { de: `Board: Lampe → ${what.de}, ${action.brightness} %`, en: `Board: lamp → ${what.en}, ${action.brightness} %` });
     }
     const blinds = this.cast.blinds.filter(b => action.rooms.includes(b.room));
     if (!blinds.length) return;

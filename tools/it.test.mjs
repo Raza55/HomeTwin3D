@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {itStatus,itMetric,itCommand,itNeedsConfirmation,itPrimaryAction,validateIT} from '../src/services/itState.ts';
+import {itStatus,itMetric,itCommand,itNeedsConfirmation,itPrimaryAction,validateIT,ITConfigError} from '../src/services/itState.ts';
+import { de, en } from './translate.mjs';
 import {applyFloorplanMappings,mergeFloorplan,validateManifest} from '../src/services/floorplanImport.ts';
 import {itCameraUrl,stillProxyUrl} from '../src/services/itCamera.ts';
 test('Camera proxy accepts only the assigned camera on the HA origin',()=>{
@@ -12,6 +13,7 @@ test('Camera proxy accepts only the assigned camera on the HA origin',()=>{
 });
 const pc={id:'pc',label:'PC',kind:'pc',statusEntityId:'switch.desktop_main_power',statusMode:'power',metrics:[],actions:[]};
 const state=(state,attributes={})=>({state,attributes});
+const german={t:de,language:'de-DE'}, english={t:en,language:'en-GB'};
 test('Still pictures use the proxy next to the page, also below a sub path',()=>{
   for(const app of ['http://board.test/','https://ha.test/hometwin/','https://ha.test/api/ingress/session/']) {
     assert.equal(stillProxyUrl('ha-camera','camera.test','?token=a',app),`${app}ha-camera/camera.test?token=a`);
@@ -22,8 +24,29 @@ test('Off/unknown/disconnected PCs cannot show stale metrics as live',()=>{
   assert.equal(itStatus(pc,{'switch.desktop_main_power':state('off')},true),'off');
   assert.equal(itStatus(pc,{'switch.desktop_main_power':state('on')},false),'unknown');
   assert.equal(itStatus({...pc,statusEntityId:''},{},true),'unassigned');
-  assert.equal(itMetric({entityId:'sensor.cpu'},{'sensor.cpu':state('42')},false),'–');
-  assert.equal(itMetric({entityId:'sensor.gpu',positiveOnly:true},{'sensor.gpu':state('0')},true),'–');
+  assert.equal(itMetric({entityId:'sensor.cpu'},{'sensor.cpu':state('42')},false,german),'–');
+  assert.equal(itMetric({entityId:'sensor.gpu',positiveOnly:true},{'sensor.gpu':state('0')},true,german),'–');
+});
+test('Metrics follow the language: words, running time and decimal sign',()=>{
+  const now=Date.parse('2026-10-01T12:00:00Z'), both=(metric,value)=>[german,english].map(l=>itMetric({entityId:'sensor.a',...metric},{'sensor.a':state(value)},true,l,now));
+  assert.deepEqual(both({},'1234.56'),['1.234,6','1,234.6']);
+  assert.deepEqual(both({},'warning'),['Warnung','Warning']);
+  assert.deepEqual(both({},'good'),['Gut','Good']);
+  assert.deepEqual(both({},'ok'),['OK','OK']);
+  assert.deepEqual(both({},'Port 3'),['Port 3','Port 3']);
+  assert.deepEqual(both({format:'uptime'},'2026-10-01T09:30:00Z'),['2 Std 30 Min','2 h 30 min']);
+  assert.deepEqual(both({format:'uptime'},'2026-09-29T09:30:00Z'),['2 T 2 Std','2 d 2 h']);
+});
+test('An invalid assignment names its part: German for the import page, translatable for the popup',()=>{
+  const error=config=>{try{validateIT(config);}catch(e){return e;}};
+  const cases=[[{kind:'pc',devices:[]},'devices'],[{kind:'pc',devices:[{...pc,statusEntityId:'nonsense'}]},'device'],[{kind:'pc',devices:[{...pc,screenshotEntityId:'sensor.cpu'}]},'camera'],
+    [{kind:'pc',devices:[{...pc,actions:[{id:'power',label:'Power',kind:'toggle',entityId:'script.anything'}]}]},'actions']];
+  for(const [config,part] of cases){
+    const e=error(config);
+    assert.ok(e instanceof ITConfigError,part); assert.equal(e.part,part);
+    assert.equal(e.message,de(`popup.it.invalid.${part}`)); assert.equal(String(e),`Error: ${e.message}`);
+    assert.match(en(`popup.it.invalid.${part}`),/^Invalid /);
+  }
 });
 test('Dashboard switches support explicit on AND off, never internet-access switches',()=>{
   for(const entityId of ['switch.desktop_main_power','switch.desktop_secondary_power','switch.storage_server']){

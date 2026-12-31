@@ -1,7 +1,8 @@
 /**
  * Day demo: a visible fingertip that operates the board like a person would.
  * It taps a lamp or blind, then the real buttons and sliders of the popup that
- * opens; every change goes through the popup's own service calls.
+ * opens; every change goes through the popup's own service calls. It finds them by
+ * data-action and data-swatch: the labels follow the chosen language.
  */
 import './boardTouch.css';
 
@@ -74,7 +75,7 @@ export class BoardTouch {
     this.abort.abort();
     this.abort = null;
     this.finger.classList.remove('visible', 'press');
-    document.querySelector<HTMLButtonElement>('.light-quick button[aria-label$="steuerung schließen"]')?.click();
+    document.querySelector<HTMLButtonElement>('.light-quick button[data-action="close"]')?.click();
   }
 
   dispose(): void { this.cancel(); this.finger.remove(); }
@@ -82,29 +83,29 @@ export class BoardTouch {
   private async light(control: Extract<BoardControl, { kind: 'light' }>, signal: AbortSignal): Promise<void> {
     const popup = await this.openPopup(control, '.light-quick:not(.blind-quick)', signal);
     // A lamp group's popup shows the colour wheel first: switch to its white tab.
-    const whiteTab = control.kelvin !== undefined ? [...popup.querySelectorAll<HTMLButtonElement>('.cluster-tabs button')].find(b => b.textContent?.trim() === 'Weiß' && !b.classList.contains('active')) : undefined;
+    const whiteTab = control.kelvin !== undefined ? popup.querySelector<HTMLButtonElement>('button[data-action="white"]:not(.active)') : null;
     if (whiteTab) { await this.press(whiteTab, signal); await this.wait(450, signal); }
-    const temperature = control.kelvin !== undefined ? popup.querySelector<HTMLInputElement>('input[aria-label="Weißtemperatur"]') : null;
+    const temperature = control.kelvin !== undefined ? popup.querySelector<HTMLInputElement>('input.light-quick-temp') : null;
     if (temperature) { await this.drag(temperature, control.kelvin!, signal); await this.wait(800, signal); }
     else {
-      const swatch = popup.querySelector<HTMLButtonElement>(`button[aria-label="Farbe ${control.swatch}"]`)
+      const swatch = popup.querySelector<HTMLButtonElement>(`button[data-swatch="${control.swatch}"]`)
         ?? popup.querySelector<HTMLButtonElement>('.light-quick-colors button');
       if (swatch) { await this.press(swatch, signal); await this.wait(800, signal); }
     }
-    const slider = popup.querySelector<HTMLInputElement>('input[aria-label="Helligkeit"]');
+    const slider = popup.querySelector<HTMLInputElement>('input[data-action="brightness"]');
     if (slider) { await this.drag(slider, control.brightness, signal); await this.wait(900, signal); }
-    const close = popup.querySelector<HTMLButtonElement>('button[aria-label="Lichtsteuerung schließen"]');
+    const close = popup.querySelector<HTMLButtonElement>('button[data-action="close"]');
     if (close) await this.press(close, signal);
   }
 
   private async blinds(control: Extract<BoardControl, { kind: 'blinds' }>, signal: AbortSignal): Promise<void> {
     const popup = await this.openPopup(control, '.blind-quick', signal);
-    const verb = control.position === 0 ? 'schließen' : 'öffnen';
+    const action = control.position === 0 ? 'close_cover' : 'open_cover';
     // The room section moves every blind there at once; a single blind is the fallback.
-    const room = await this.find(`.blind-quick .blind-room button[aria-label$="${verb}"]`, signal, 1200).catch(() => null);
-    const button = room ?? popup.querySelector<HTMLButtonElement>(`button[aria-label="Rollo ${verb}"]`);
+    const room = await this.find(`.blind-quick .blind-room button[data-action="${action}"]`, signal, 1200).catch(() => null);
+    const button = room ?? popup.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`);
     if (button) { await this.press(button, signal); await this.wait(1400, signal); }
-    const close = popup.querySelector<HTMLButtonElement>('button[aria-label="Rollosteuerung schließen"]');
+    const close = popup.querySelector<HTMLButtonElement>('button[data-action="close"]');
     if (close) await this.press(close, signal);
   }
 
@@ -112,7 +113,7 @@ export class BoardTouch {
     const popup = await this.openPopup(control, '.tv-dial-popup', signal);
     const choice = [...popup.querySelectorAll<HTMLButtonElement>('.tv-dial-grid button')].find(b => b.querySelector('strong')?.textContent?.trim().startsWith(control.source));
     if (choice) { await this.press(choice, signal); await this.wait(1300, signal); }
-    const close = popup.querySelector<HTMLButtonElement>('button[aria-label="TV-Steuerung schließen"]');
+    const close = popup.querySelector<HTMLButtonElement>('button[data-action="close"]');
     if (close) await this.press(close, signal);
   }
 

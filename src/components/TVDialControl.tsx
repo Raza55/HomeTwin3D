@@ -45,19 +45,19 @@ export default function TVDialControl({scene,states,connected,onCommand}:{scene:
     pending.current=true;setBusy(true);setError('');setFeedback('');
     try{
       const request=tvDialRequest(choice);if(onCommand)await onCommand(request);else await ha!.request(request);
-      setFeedback(choice==='aus'?'Ausschalten angefordert.':`${TV_DIAL_CHOICES.find(c=>c.id===choice)!.label} angefordert.`);
+      setFeedback(choice==='aus'?t('popup.tv.offRequested'):t('popup.tv.requested',{source:TV_DIAL_CHOICES.find(c=>c.id===choice)!.label}));
     }catch(e){setError(commandErrorText(e,t));}
     finally{pending.current=false;setBusy(false);}
   };
   const icons=[Play,Monitor,Gamepad2,Gamepad2];
-  return <><button ref={marker} style={{display:'none'}} className={`it-marker tv-dial-marker ${selected&&selected!=='aus'?'is-on':''}`} aria-label="Fernseher steuern" title="Fernseher · TV Dial" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{setOpen(v=>!v);setFeedback('');setError('');}}><Tv size={22}/></button>
-    {open&&<div className="it-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)close();}}><section className="it-popup tv-dial-popup" role="dialog" aria-modal="true" aria-label="Fernseher · TV Dial">
-      <header><Tv size={23}/><div><strong>Fernseher</strong><small>TV Dial · {selected==='aus'?'Aus':TV_DIAL_CHOICES.find(c=>c.id===selected)?.label??'Status unbekannt'}</small></div><button aria-label="TV-Steuerung schließen" onClick={close}><X size={20}/></button></header>
-      {!enabled&&<p className="it-warning">{connected?'TV-Dial-Automation ist nicht aktiv.':'Home Assistant ist nicht verbunden.'}</p>}
+  return <><button ref={marker} style={{display:'none'}} className={`it-marker tv-dial-marker ${selected&&selected!=='aus'?'is-on':''}`} aria-label={t('popup.tv.control')} title={t('popup.tv.title')} aria-haspopup="dialog" aria-expanded={open} onClick={()=>{setOpen(v=>!v);setFeedback('');setError('');}}><Tv size={22}/></button>
+    {open&&<div className="it-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)close();}}><section className="it-popup tv-dial-popup" role="dialog" aria-modal="true" aria-label={t('popup.tv.title')}>
+      <header><Tv size={23}/><div><strong>{t('popup.tv.name')}</strong><small>TV Dial · {selected==='aus'?t('common.off'):TV_DIAL_CHOICES.find(c=>c.id===selected)?.label??t('popup.statusUnknown')}</small></div><button data-action="close" aria-label={t('popup.tv.close')} onClick={close}><X size={20}/></button></header>
+      {!enabled&&<p className="it-warning">{connected?t('popup.tv.inactive'):t('popup.haOffline')}</p>}
       <div className="tv-dial-grid">{TV_DIAL_CHOICES.map((c,i)=>{const Icon=icons[i];return <button key={c.id} disabled={!enabled||busy} aria-pressed={selected===c.id} onClick={()=>void send(c.id)}><span className="tv-dial-number">{i+1}</span><Icon size={25}/><strong>{c.label}</strong></button>;})}</div>
-      <button className="tv-dial-off" disabled={!enabled||busy} aria-pressed={selected==='aus'} onClick={()=>void send('aus')}><Power size={18}/> Alles aus</button>
-      <small className="tv-dial-hint">Wie am TV Dial: Quelle einschalten oder wechseln. „Alles aus“ startet den hinterlegten Ausschaltablauf.</small>
-      {(running||busy||feedback)&&<p role="status">{busy?'Befehl wird gesendet …':running?'TV Dial schaltet …':feedback}</p>}{error&&<p role="alert">{error}</p>}
+      <button className="tv-dial-off" disabled={!enabled||busy} aria-pressed={selected==='aus'} onClick={()=>void send('aus')}><Power size={18}/> {t('popup.tv.allOff')}</button>
+      <small className="tv-dial-hint">{t('popup.tv.hint')}</small>
+      {(running||busy||feedback)&&<p role="status">{busy?t('popup.sending'):running?t('popup.tv.switching'):feedback}</p>}{error&&<p role="alert">{error}</p>}
     </section></div>}
   </>;
 }

@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MeshBuilder, NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
-import { doorPose, doorDuration, DOOR_TILT_AFTER_MS } from '../src/services/doorState';
+import { doorPose, doorDuration, doorStatus, DOOR_TILT_AFTER_MS } from '../src/services/doorState';
 import { createDoorRigs, doorMarkerAnchor, setDoorPose } from '../src/babylon/DoorAnimation';
 import { assignmentOwners, saveFloorplanAssignment } from '../src/services/floorplanReassignment';
 import { applyFloorplanMappings, exportFloorplanBindings, importFloorplanBindings, mergeFloorplan, validateManifest } from '../src/services/floorplanImport';
 import { isDoorContact, suggestFloorplanMatches } from '../src/services/floorplanMatching';
 import { lockStatus } from '../src/services/doorState';
+import { de, en } from './translate.mjs';
 import type { AppConfig, FloorplanManifest, HAState } from '../src/types';
 
 const opened = Date.parse('2026-09-27T08:00:00Z');
@@ -72,12 +73,23 @@ test('door matching admits contacts and excludes known motion sensors and switch
 });
 
 test('duration describes the actual contact state without inventing times', () => {
-  assert.equal(doorDuration(state, opened + 63000), '1 min');
-  assert.equal(doorDuration(state, opened + 3660000), '1 h 1 min');
-  assert.equal(doorDuration({ ...state, state: 'off' }, opened + 2000), '2 s');
-  assert.equal(doorDuration({ ...state, state: 'unavailable' }, opened + 2000), 'Dauer unbekannt');
-  assert.equal(doorDuration({ ...state, last_changed: 'invalid' }), 'Dauer unbekannt');
-  assert.equal(doorDuration(state, opened - 1), 'Dauer unbekannt');
+  assert.equal(doorDuration(state, de, opened + 63000), '1 min');
+  assert.equal(doorDuration(state, de, opened + 3660000), '1 h 1 min');
+  assert.equal(doorDuration({ ...state, state: 'off' }, de, opened + 2000), '2 s');
+  assert.equal(doorDuration({ ...state, state: 'unavailable' }, de, opened + 2000), 'Dauer unbekannt');
+  assert.equal(doorDuration({ ...state, last_changed: 'invalid' }, de), 'Dauer unbekannt');
+  assert.equal(doorDuration(state, de, opened - 1), 'Dauer unbekannt');
+  assert.deepEqual([de, en].map(t => doorDuration(state, t, opened + 51 * 3600000)), ['2 Tage 3 h', '2 d 3 h']);
+  assert.equal(doorDuration(state, en, opened - 1), 'Duration unknown');
+});
+
+test('door states follow the language', () => {
+  const both = (...args: [Parameters<typeof doorStatus>[0], boolean?]) => [de, en].map(t => doorStatus(args[0], t, args[1]));
+  assert.deepEqual(both('closed'), ['Geschlossen', 'Closed']);
+  assert.deepEqual(both('open'), ['Seitlich offen', 'Open sideways']);
+  assert.deepEqual(both('tilted'), ['Gekippt (nach 15 Min. angenommen)', 'Tilted (assumed after 15 min)']);
+  assert.deepEqual(both('tilted', true), ['Gekippt', 'Tilted']);
+  assert.deepEqual(both(null), ['Status unbekannt', 'Status unknown']);
 });
 
 test('marker remains above the center of both leaves while the right leaf moves', () => {
@@ -122,10 +134,13 @@ test('entrance never tilts; lock states are independent from contact geometry', 
   assert.equal(doorPose(state, opened + 24 * 3600000, 'entrance'), 'open');
   assert.equal(doorPose({ ...state, state: 'off' }, opened, 'entrance'), 'closed');
   assert.equal(doorPose({ ...state, state: 'locked' }, opened, 'entrance'), null);
-  assert.equal(lockStatus({ ...state, state: 'locked' }), 'Verriegelt');
-  assert.equal(lockStatus({ ...state, state: 'unlocked' }), 'Entriegelt');
-  assert.equal(lockStatus({ ...state, state: 'jammed' }), 'Schloss blockiert');
-  assert.equal(lockStatus({ ...state, state: 'unavailable' }), 'Schlossstatus unbekannt');
+  assert.equal(lockStatus({ ...state, state: 'locked' }, de), 'Verriegelt');
+  assert.equal(lockStatus({ ...state, state: 'unlocked' }, de), 'Entriegelt');
+  assert.equal(lockStatus({ ...state, state: 'jammed' }, de), 'Schloss blockiert');
+  assert.equal(lockStatus({ ...state, state: 'unavailable' }, de), 'Schlossstatus unbekannt');
+  assert.deepEqual(['locking', 'unlocking', 'open', 'opening'].map(value => lockStatus({ ...state, state: value }, de)), ['Wird verriegelt', 'Wird entriegelt', 'Entriegelt – Falle offen', 'Falle wird geöffnet']);
+  assert.deepEqual(['locked', 'jammed', 'unavailable'].map(value => lockStatus({ ...state, state: value }, en)), ['Locked', 'Lock jammed', 'Lock status unknown']);
+  assert.equal(lockStatus(undefined, en), 'Lock status unknown');
 });
 
 test('entrance contact and lock survive backup and reimport without device controls', () => {

@@ -11,6 +11,11 @@ import ApplianceMarkers from '../src/components/ApplianceMarkers';
 import TVDialControl from '../src/components/TVDialControl';
 import BlindQuickControls from '../src/components/BlindQuickControls';
 import DisplayModal from '../src/components/DisplayModal';
+import LightQuickControls from '../src/components/LightQuickControls';
+import LightClusterControls from '../src/components/LightClusterControls';
+import { BoardTouch, type PopupControl } from '../src/components/DayDemo/boardTouch';
+import { LanguageProvider } from '../src/contexts/LanguageContext';
+import { getSetting, updateSettings, type LanguageCode } from '../src/services/settingsStore';
 import DoorStatus from '../src/components/DoorStatus';
 import { TV_DIAL_AUTOMATION } from '../src/services/tvDial';
 import { LIVING_ROOM_TV } from '../src/services/tvMedia';
@@ -105,7 +110,7 @@ export async function runMarkerTests() {
     render(<WaterLeakMarkers scene={scene} config={config} states={states} connected={true} />);
     check(!host.querySelector('[role=alert]'), 'no leak means no warning');
     states[water] = state(water, 'on'); await signal(water);
-    check(host.querySelector('[role=alert]'), 'new leak must appear immediately');
+    check(host.querySelector('[role=alert]')?.textContent === 'Wasserleck erkanntWaschmaschine', 'new leak must appear immediately');
     states[water] = state(water, 'off'); await signal(water);
     check(!host.querySelector('[role=alert]'), 'cleared leak must disappear');
 
@@ -186,8 +191,41 @@ export async function runMarkerTests() {
     render(null);
     check(temperatures.length === 1 && temperatures[0] > 21, 'closing the dialog must send the pending temperature: ' + temperatures);
 
+    // The day demo's fingertip operates the popups in every language: it finds the controls without their labels.
+    const now = performance.now.bind(performance), saved = getSetting('misc').language;
+    for (const language of ['de-DE', 'en-GB'] as LanguageCode[]) {
+      updateSettings('misc', { language });
+      const sent: unknown[] = [];
+      const lamp = (entityId: string) => state(entityId, 'on', { supported_color_modes: ['color_temp', 'hs'], brightness: 255, color_temp_kelvin: 2700, min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 });
+      const base = { connected: true, anchor: { x: 20, y: 20, pinned: true }, onEnter() {}, onLeave() {}, onPin() {}, onClose: () => { sent.push('close'); }, onMore() {} };
+      const operate = async (element: React.ReactNode, control: PopupControl) => {
+        sent.length = 0;
+        render(<LanguageProvider key={language + control.kind + ('kelvin' in control)}>{element}</LanguageProvider>); await settle();
+        const touch = new BoardTouch({ point: () => ({ x: 50, y: 50 }), open: () => { if (control.kind === 'tv') { host.querySelector<HTMLButtonElement>('.tv-dial-marker')!.click(); setTimeout(() => sent.push(!!document.querySelector('.tv-dial-popup'))); } } });
+        // Same steps, without the waiting a viewer needs.
+        Object.assign(touch, { wait: (ms: number) => new Promise(resolve => setTimeout(resolve, Math.min(ms, 12))) });
+        performance.now = () => now() * 15;
+        try { await touch.run(control); } finally { performance.now = now; touch.dispose(); }
+        return JSON.stringify(sent);
+      };
+      const expect = (actual: string, wanted: unknown[], what: string) => check(actual === JSON.stringify(wanted), language + ', ' + what + ': ' + actual);
+      const own = lamp('light.test'), pair = ['light.test', 'light.second'].map(entityId => ({ entityId, label: entityId, state: lamp(entityId) }));
+      expect(await operate(<LightQuickControls {...base} label="Lamp" state={own} onCommand={async (service, data) => { sent.push([service, data]); }} />,
+        { kind: 'light', entityId: 'light.test', swatch: 'violet', brightness: 45 }), [['turn_on', { rgb_color: [197, 138, 255] }], ['turn_on', { brightness: 115 }], 'close'], 'lamp colour');
+      const kelvin = await operate(<LightClusterControls {...base} label="Group" members={pair} onCommand={async (entityId, service, data) => { sent.push([entityId, service, data]); }} />,
+        { kind: 'light', entityId: 'light.test', kelvin: 5500, brightness: 80 });
+      check(pair.every(m => kelvin.includes(JSON.stringify([m.entityId, 'turn_on', { color_temp_kelvin: 5500 }])) && kelvin.includes(JSON.stringify([m.entityId, 'turn_on', { brightness: 204 }]))) && kelvin.endsWith('"close"]'), language + ', lamp group white: ' + kelvin);
+      const open = { [cover]: state(cover, 'open', { supported_features: 15, current_position: 100 }) }, command = (name: string) => async (id: string) => { sent.push([name, id]); };
+      expect(await operate(<BlindQuickControls visible={true} entityId={cover} label="Blind" state={open[cover]} states={open} config={roomConfig} connected={true} anchor={{ x: 20, y: 20 }}
+        onClose={base.onClose} onOpenCover={command('open')} onCloseCover={command('close')} onStopCover={command('stop')} onSetPosition={command('position')} />,
+        { kind: 'blinds', entityId: cover, position: 0 }), [['close', cover], 'close'], 'blind');
+      expect(await operate(<TVDialControl scene={scene} states={states} connected={true} />, { kind: 'tv', source: 'SHIELD' }), [true], 'TV popup opens');
+      check(!host.querySelector('.tv-dial-popup') && !document.querySelector('.tv-dial-popup'), language + ', TV popup must be closed again');
+    }
+    updateSettings('misc', { language: saved });
+
     render(null);
     check(!isEntityStateWatched(water) && !isEntityStateWatched(id), 'all interests must clean up');
-    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls, door snapshot, thermostat';
+    return 'PASS: scoped React updates, StrictMode cleanup, reassignment, broadcast, Hue Sync, colors, mesh rebuilds, groups, blind attributes, water warnings, appliance dependencies, TV and shutter batch controls, door snapshot, thermostat, day demo touches in both languages';
   } finally { root.unmount(); scene.dispose(); engine.dispose(); host.remove(); }
 }

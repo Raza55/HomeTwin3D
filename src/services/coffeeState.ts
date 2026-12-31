@@ -1,11 +1,12 @@
-import type { FloorplanObject, HAState } from '../types';
+import type { FloorplanObject, HAState, Translate } from '../types';
 
 const valid = (state?: HAState) => !!state && !['unknown', 'unavailable', ''].includes(state.state);
-export function coffeeProgram(value: string): string {
+/** Drinks with a name of their own in the translations; others show the words of their program key. */
+const NAMED_DRINKS = ['coffee', 'x_l_coffee', 'hot_water', 'warm_milk', 'milk_froth', 'caffe_latte', 'cafe_au_lait', 'cafe_con_leche', 'cafe_cortado', 'verlaengerter', 'verlaengerter_braun', 'grosser_brauner'];
+export function coffeeProgram(value: string, t: Translate): string {
   if (['unknown', 'unavailable', ''].includes(value)) return '';
   const short = value.replace(/^consumer_products_coffee_maker_program_(beverage|coffee_world)_/, '');
-  const names: Record<string, string> = { coffee: 'Kaffee', x_l_coffee: 'XL Kaffee', hot_water: 'Heißwasser', warm_milk: 'Warme Milch', milk_froth: 'Milchschaum', caffe_latte: 'Caffè Latte', cafe_au_lait: 'Café au Lait', cafe_con_leche: 'Café con Leche', cafe_cortado: 'Café Cortado', verlaengerter: 'Verlängerter', verlaengerter_braun: 'Verlängerter braun', grosser_brauner: 'Großer Brauner' };
-  return names[short] ?? short.split('_').map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' ');
+  return NAMED_DRINKS.includes(short) ? t(`popup.coffee.drink.${short}`) : short.split('_').map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' ');
 }
 export function coffeeDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -17,14 +18,14 @@ export function coffeeDuration(seconds: number): string {
  * `present` = event active, `confirmed` = acknowledged in the app but not fixed yet.
  */
 const COFFEE_ALERTS = [
-  { key: 'dripTray', suffix: 'drip_tray_full', label: 'Tropfschale voll' },
-  { key: 'waterTank', suffix: 'water_tank_empty', label: 'Wassertank leer' },
-  { key: 'beans', suffix: 'bean_container_empty', label: 'Bohnenbehälter leer' },
+  { key: 'dripTray', suffix: 'drip_tray_full' },
+  { key: 'waterTank', suffix: 'water_tank_empty' },
+  { key: 'beans', suffix: 'bean_container_empty' },
 ] as const;
 
-export function coffeeAlertEntityIds(statusEntityId: string): { key: string; entityId: string; label: string }[] {
+export function coffeeAlertEntityIds(statusEntityId: string): { key: string; entityId: string }[] {
   const base = /^sensor\.(.+)_operation_state$/.exec(statusEntityId)?.[1];
-  return base ? COFFEE_ALERTS.map(alert => ({ key: alert.key, entityId: `sensor.${base}_${alert.suffix}`, label: alert.label })) : [];
+  return base ? COFFEE_ALERTS.map(alert => ({ key: alert.key, entityId: `sensor.${base}_${alert.suffix}` })) : [];
 }
 
 /** Home Connect pairs `select.<device>_active_program` with `select.<device>_selected_program`. */
@@ -66,7 +67,8 @@ function estimateRemaining(id: string, inProgress: boolean, percent: number, cha
   return Math.max(0, (100 - head.p) / rate - Math.max(0, now - head.t));
 }
 
-export function coffeeState(object: FloorplanObject, states: Record<string, HAState>, connected: boolean, now = Date.now()) {
+const STATUS_LABELS: Record<string, string> = { ready: 'popup.ready', run: 'popup.running', pause: 'popup.paused', actionrequired: 'popup.coffee.actionRequired', finished: 'popup.finished', error: 'popup.coffee.error', aborting: 'popup.coffee.stopping', delayedstart: 'popup.coffee.startPlanned' };
+export function coffeeState(object: FloorplanObject, states: Record<string, HAState>, connected: boolean, t: Translate, now = Date.now()) {
   const c = object.coffee!;
   const power = states[object.entityId], operation = states[c.statusEntityId], active = states[c.activeProgramEntityId];
   const available = !!object.entityId && connected && states[c.connectivityEntityId]?.state === 'on';
@@ -80,7 +82,7 @@ export function coffeeState(object: FloorplanObject, states: Record<string, HASt
   const selectedProgram = states[coffeeSelectedProgramEntityId(c.activeProgramEntityId)];
   const known = valid(active) ? active.state : valid(selectedProgram) ? selectedProgram.state : '';
   if (available && known) lastPrograms.set(object.id, known);
-  const program = inProgress ? coffeeProgram(known || lastPrograms.get(object.id) || '') : '';
+  const program = inProgress ? coffeeProgram(known || lastPrograms.get(object.id) || '', t) : '';
   const end = states[c.remainingEntityId];
   const endTime = valid(end) && end.attributes.device_class === 'timestamp' ? Date.parse(end.state) : NaN;
   const rawProgress = states[c.progressEntityId];
@@ -95,20 +97,20 @@ export function coffeeState(object: FloorplanObject, states: Record<string, HASt
   const progress = inProgress && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
   const local = states[c.localControlEntityId]?.state !== 'off';
   const remote = states[c.remoteStartEntityId]?.state === 'on';
-  const labels: Record<string, string> = { inactive: on ? 'Bereit' : 'Aus', ready: 'Bereit', run: 'Läuft', pause: 'Pausiert', actionrequired: 'Aktion am Gerät nötig', finished: 'Fertig', error: 'Fehler am Gerät', aborting: 'Wird gestoppt', delayedstart: 'Start geplant' };
+  const statusLabel = status === 'inactive' ? (on ? 'popup.ready' : 'common.off') : STATUS_LABELS[status] ?? 'popup.coffee.statusUnavailable';
   const alerts = available ? coffeeAlertEntityIds(c.statusEntityId)
     .filter(alert => ['present', 'confirmed'].includes(states[alert.entityId]?.state ?? ''))
-    .map(alert => alert.label) : [];
+    .map(alert => t(`popup.coffee.alert.${alert.key}`)) : [];
   // Home Connect sometimes drops the setting and leaves the switch unavailable although the machine
   // still accepts it; `on: null` = state unknown, switched through home_connect.change_setting instead.
   const warmerId = coffeeCupWarmerEntityIds(c.statusEntityId).find(id => states[id]);
   const warmer = warmerId ? states[warmerId] : undefined;
   const cupWarmer = warmerId ? { entityId: warmerId, on: available && valid(warmer) ? warmer!.state === 'on' : null, canToggle: available && !local } : null;
   return { available, on, running, inProgress, options, program, remaining, remainingEstimated, elapsed, progress, alerts, cupWarmer,
-    label: !object.entityId ? 'Noch nicht zugeordnet' : !available ? 'Nicht verbunden' : labels[status] ?? 'Status nicht verfügbar',
+    label: t(!object.entityId ? 'popup.unassigned' : !available ? 'popup.notConnected' : statusLabel),
     canPower: available && valid(power) && !local,
     canStart: available && on && remote && !local && ['ready', 'inactive', 'finished'].includes(status) && options.length > 0,
     canStop: available && inProgress && !local && !!states[c.stopEntityId] && states[c.stopEntityId].state !== 'unavailable',
-    startHint: !available ? 'Gerät nicht verbunden' : !on ? 'Maschine zuerst einschalten' : local ? 'Lokale Bedienung aktiv oder unbekannt' : !remote ? 'Fernstart am Gerät nicht freigegeben' : '',
+    startHint: !available ? t('popup.coffee.hint.offline') : !on ? t('popup.coffee.hint.off') : local ? t('popup.coffee.hint.local') : !remote ? t('popup.coffee.hint.remote') : '',
   };
 }

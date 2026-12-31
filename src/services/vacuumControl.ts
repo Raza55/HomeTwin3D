@@ -1,4 +1,4 @@
-import type { HAState } from '../types';
+import type { HAState, Translate } from '../types';
 
 export interface VacuumSegment { id: string; name: string }
 /** A Home Assistant area the robot can clean (`vacuum.clean_area`), named after its map rooms. */
@@ -7,9 +7,9 @@ export type VacuumCommand = 'start' | 'pause' | 'resume' | 'return' | 'stop';
 
 const RANK: Record<string, number> = { cleaning: 5, returning: 4, paused: 3, error: 2, idle: 1, docked: 0 };
 const LABEL: Record<string, string> = {
-  cleaning: 'Reinigt', returning: 'Fährt zur Station', paused: 'Pausiert', error: 'Fehler', idle: 'Bereit', docked: 'In der Station',
+  cleaning: 'popup.robot.cleaning', returning: 'popup.robot.returning', paused: 'popup.paused', error: 'popup.robot.error', idle: 'popup.ready', docked: 'popup.robot.docked',
 };
-const FAN: Record<string, string> = { quiet: 'Leise', normal: 'Normal', standard: 'Normal', strong: 'Stark', max: 'Max', max_plus: 'Max+', turbo: 'Turbo' };
+const FAN: Record<string, string> = { quiet: 'quiet', normal: 'normal', standard: 'normal', strong: 'strong', max: 'max', max_plus: 'max_plus', turbo: 'turbo' };
 
 /** One robot behind several integrations reports changes at different times: the most active state wins. */
 export function vacuumState(...states: (HAState | undefined)[]): HAState | undefined {
@@ -17,13 +17,13 @@ export function vacuumState(...states: (HAState | undefined)[]): HAState | undef
     ?? states.find(s => !!s);
 }
 
-export function vacuumView(state: HAState | undefined, connected: boolean) {
+export function vacuumView(state: HAState | undefined, connected: boolean, t: Translate) {
   const value = connected ? state?.state ?? 'unavailable' : 'unavailable';
   const available = connected && value in RANK;
   const active = value === 'cleaning' || value === 'returning';
   return {
     value, available, active,
-    label: LABEL[value] ?? (connected ? 'Nicht erreichbar' : 'Keine Verbindung'),
+    label: t(LABEL[value] ?? (connected ? 'popup.robot.unreachable' : 'popup.robot.offline')),
     canStart: available && !active && value !== 'paused',
     canPause: available && value === 'cleaning',
     canResume: available && value === 'paused',
@@ -32,7 +32,7 @@ export function vacuumView(state: HAState | undefined, connected: boolean) {
   };
 }
 
-export const fanSpeedLabel = (speed: string) => FAN[speed] ?? speed.replace(/_/g, ' ');
+export const fanSpeedLabel = (speed: string, t: Translate) => speed in FAN ? t(`popup.robot.power.${FAN[speed]}`) : speed.replace(/_/g, ' ');
 
 /** Service call for a command; resuming a paused job is `vacuum.start`. */
 export function vacuumService(command: VacuumCommand): string {

@@ -7,6 +7,7 @@ import type { Scene } from '@babylonjs/core/scene.js';
 import type { AppConfig, HAState } from '../types';
 import { createDoorRigs, doorMarkerAnchor } from '../babylon/DoorAnimation';
 import { nextDoorPoseDelay, doorDuration, doorPose, doorStatus, lockStatus } from '../services/doorState';
+import { useTranslation } from '../contexts/LanguageContext';
 import './DoorMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
 
@@ -14,6 +15,7 @@ export default function DoorMarkers({ scene, config, states, connected, onAssign
   scene: Scene; config: AppConfig; states: Record<string, HAState>; connected: boolean; onAssign: (id: string) => void;
 }) {
   const stateVersion = useConfiguredEntityStates(config, o => Boolean(o.door || o.doorLock));
+  const t = useTranslation();
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
   const popup = useRef<HTMLElement>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -58,22 +60,22 @@ export default function DoorMarkers({ scene, config, states, connected, onAssign
     const state = states[o.entityId], pose = connected ? doorPose(state, now, o.door?.kind, o.door?.tiltOnly) : null;
     const lock = config.model?.floorplan?.objects.find(l => l.doorLock?.doorId === o.id);
     const lockState = connected && lock?.entityId ? states[lock.entityId] : undefined;
-    const lockLabel = !lock?.entityId ? 'Schloss nicht zugeordnet' : !connected ? 'Schloss nicht verbunden' : lockStatus(lockState);
+    const lockLabel = !lock?.entityId ? t('popup.door.lockUnassigned') : !connected ? t('popup.door.lockOffline') : lockStatus(lockState, t);
     const LockIcon = lockState?.state === 'locked' ? LockKeyhole : ['unlocked', 'open'].includes(lockState?.state ?? '') ? LockKeyholeOpen : CircleHelp;
     const entrance = o.door?.kind === 'entrance';
     // An open contact takes precedence over the lock; unknown contacts stay unknown.
     const locked = entrance && pose === 'closed' && lockState?.state === 'locked';
-    const status = !o.entityId ? 'Nicht zugeordnet' : !connected ? 'Nicht verbunden'
-      : locked ? 'Abgeschlossen' : entrance && pose === 'open' ? 'Offen' : doorStatus(pose, o.door?.tiltOnly);
-    const duration = connected && o.entityId && pose ? doorDuration(state, now) : 'Dauer unbekannt';
+    const status = !o.entityId ? t('popup.notAssigned') : !connected ? t('popup.notConnected')
+      : locked ? t('popup.door.bolted') : entrance && pose === 'open' ? t('popup.open') : doorStatus(pose, t, o.door?.tiltOnly);
+    const unknown = t('popup.door.durationUnknown'), duration = connected && o.entityId && pose ? doorDuration(state, t, now) : unknown;
     const Icon = locked ? LockKeyhole : pose === 'closed' ? DoorClosed : pose ? DoorOpen : CircleHelp;
     return <div key={o.id}>
       <button ref={el => { buttons.current[o.id] = el; }} className={`door-marker ${locked ? 'locked' : pose ?? 'unknown'}`} title={`${o.label} · ${status} · ${duration}${lock ? ' · ' + lockLabel : ''}`} aria-label={`${o.label}: ${status}, ${duration}${lock ? ', ' + lockLabel : ''}`} aria-expanded={open === o.id} aria-haspopup="dialog" onClick={() => setOpen(open === o.id ? null : o.id)}><Icon size={15}/>{lock && !entrance && <LockIcon className="door-lock-badge" size={10}/>}</button>
-      {open === o.id && <section ref={popup} className="door-popup" role="dialog" aria-label={`${o.label} Status`}>
-        <header><strong>{o.label}</strong><button aria-label="Türstatus schließen" onClick={() => setOpen(null)}><X size={16}/></button></header>
-        <p>{status}</p><p className="door-duration"><Clock size={14}/>{duration === 'Dauer unbekannt' ? duration : `Seit ${duration}`}</p>
-        <button className="door-reassign" onClick={() => { setOpen(null);onAssign(o.id); }}><Pencil size={14}/>{o.entityId ? 'Neu zuordnen' : 'Kontakt zuordnen'}</button>
-        {lock && <><p className="door-duration"><LockIcon size={15}/>{lockLabel}</p><button className="door-reassign" onClick={() => { setOpen(null);onAssign(lock.id); }}><Pencil size={14}/>{lock.entityId ? 'Schloss neu zuordnen' : 'Schloss zuordnen'}</button></>}
+      {open === o.id && <section ref={popup} className="door-popup" role="dialog" aria-label={t('popup.door.title', { name: o.label })}>
+        <header><strong>{o.label}</strong><button aria-label={t('popup.door.close')} onClick={() => setOpen(null)}><X size={16}/></button></header>
+        <p>{status}</p><p className="door-duration"><Clock size={14}/>{duration === unknown ? duration : t('popup.door.since', { duration })}</p>
+        <button className="door-reassign" onClick={() => { setOpen(null);onAssign(o.id); }}><Pencil size={14}/>{o.entityId ? t('popup.door.reassign') : t('popup.door.assignContact')}</button>
+        {lock && <><p className="door-duration"><LockIcon size={15}/>{lockLabel}</p><button className="door-reassign" onClick={() => { setOpen(null);onAssign(lock.id); }}><Pencil size={14}/>{lock.entityId ? t('popup.door.reassignLock') : t('popup.door.assignLock')}</button></>}
       </section>}
     </div>;
   })}</>;

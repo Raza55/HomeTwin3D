@@ -1,4 +1,4 @@
-import type { ApplianceConfig, HAState } from '../types';
+import type { ApplianceConfig, HAState, Translate } from '../types';
 
 export interface ApplianceRegistryEntry {
   entity_id: string; device_id?: string | null; disabled_by?: string | null;
@@ -52,20 +52,21 @@ export function recordProgramStart(entityId: string, program: string): void {
   try { localStorage.setItem(usageKey(entityId), JSON.stringify(counts)); } catch { /* Device control also works without local storage. */ }
 }
 
-/** AEG reports `<Category> Pr <Program>`; the program part with a German name reads best. */
+/** AEG reports `<Category> Pr <Program>`; the program part with a translated name (popup.appliance.wash.*) reads best. */
 const PROGRAM_NAMES: Record<string, string> = {
-  'Baby Wm Wd': 'Baby', Bedlinenxl: 'Bettwäsche XL', Duvet: 'Bettdecken', Pillows: 'Kopfkissen', Cottons: 'Baumwolle',
-  'Eco40-60': 'Eco 40-60', Curtains: 'Gardinen', Delicates: 'Feinwäsche', Denim: 'Jeans', Machineclean: 'Maschinenpflege',
-  Absolutewash49Min: 'AbsoluteWash 49 Min', Businessshirt: 'Businesshemden', 'Linen Wm Wd': 'Leinen', Silk: 'Seide',
-  '1Itemfast': '1 Teil schnell', Pethair: 'Tierhaare', '20Min3Kg': '20 Min 3 kg', Antiallergyvapour: 'Antiallergie Dampf',
-  Hygiene: 'Hygiene', Runningshoes: 'Laufschuhe', 'Soccer Rugby Soccer Rugby': 'Sporttrikots', Rinse: 'Spülen',
-  'Drain Spin': 'Abpumpen und Schleudern', 'Sportwear Wx': 'Sportbekleidung', 'Down Jacket': 'Daunenjacke', Outdoor: 'Outdoor',
-  Skiing: 'Skibekleidung', Steamcashmere: 'Dampf Kaschmir', Steam: 'Dampf auffrischen', Easyiron: 'Bügelleicht',
-  Synthetics: 'Pflegeleicht', 'Towels Base': 'Handtücher', Dailytraining: 'Trainingskleidung', Wool: 'Wolle',
+  'Baby Wm Wd': 'baby', Bedlinenxl: 'bedLinenXl', Duvet: 'duvet', Pillows: 'pillows', Cottons: 'cottons',
+  'Eco40-60': 'eco', Curtains: 'curtains', Delicates: 'delicates', Denim: 'denim', Machineclean: 'machineClean',
+  Absolutewash49Min: 'absoluteWash', Businessshirt: 'businessShirt', 'Linen Wm Wd': 'linen', Silk: 'silk',
+  '1Itemfast': 'oneItemFast', Pethair: 'petHair', '20Min3Kg': 'quick20', Antiallergyvapour: 'antiAllergy',
+  Hygiene: 'hygiene', Runningshoes: 'runningShoes', 'Soccer Rugby Soccer Rugby': 'jerseys', Rinse: 'rinse',
+  'Drain Spin': 'drainSpin', 'Sportwear Wx': 'sportswear', 'Down Jacket': 'downJacket', Outdoor: 'outdoor',
+  Skiing: 'skiing', Steamcashmere: 'steamCashmere', Steam: 'steam', Easyiron: 'easyIron',
+  Synthetics: 'synthetics', 'Towels Base': 'towels', Dailytraining: 'training', Wool: 'wool',
 };
-export function programLabel(option: string): string {
+export function programLabel(option: string, t: Translate): string {
   const short = option.includes(' Pr ') ? option.slice(option.lastIndexOf(' Pr ') + 4) : option;
-  return PROGRAM_NAMES[short] ?? PROGRAM_NAMES[option] ?? short;
+  const name = PROGRAM_NAMES[short] ?? PROGRAM_NAMES[option];
+  return name ? t(`popup.appliance.wash.${name}`) : short;
 }
 
 export interface HistoryPoint { state: string; last_changed: string }

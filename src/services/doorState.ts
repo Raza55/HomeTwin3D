@@ -1,4 +1,4 @@
-import type { HAState } from '../types';
+import type { HAState, Translate } from '../types';
 
 export type DoorPose = 'closed' | 'open' | 'tilted';
 export const DOOR_TILT_AFTER_MS = 15 * 60 * 1000;
@@ -17,25 +17,26 @@ export function doorPose(state: HAState | undefined, now = Date.now(), kind?: st
   return Number.isFinite(opened) && now - opened > DOOR_TILT_AFTER_MS ? 'tilted' : 'open';
 }
 
-export function lockStatus(state: HAState | undefined): string {
-  return ({ locked: 'Verriegelt', unlocked: 'Entriegelt', locking: 'Wird verriegelt', unlocking: 'Wird entriegelt', jammed: 'Schloss blockiert', open: 'Entriegelt – Falle offen', opening: 'Falle wird geöffnet' } as Record<string, string>)[state?.state ?? ''] ?? 'Schlossstatus unbekannt';
+const LOCK_STATES = ['locked', 'unlocked', 'locking', 'unlocking', 'jammed', 'open', 'opening'];
+export function lockStatus(state: HAState | undefined, t: Translate): string {
+  return t(`popup.door.lockState.${state && LOCK_STATES.includes(state.state) ? state.state : 'unknown'}`);
 }
 
-export function doorStatus(pose: DoorPose | null, tiltOnly = false): string {
-  return pose === 'closed' ? 'Geschlossen' : pose === 'open' ? 'Seitlich offen'
-    : pose === 'tilted' ? tiltOnly ? 'Gekippt' : 'Gekippt (nach 15 Min. angenommen)' : 'Status unbekannt';
+export function doorStatus(pose: DoorPose | null, t: Translate, tiltOnly = false): string {
+  return t(pose === 'closed' ? 'popup.closed' : pose === 'open' ? 'popup.door.openSideways'
+    : pose === 'tilted' ? tiltOnly ? 'popup.door.tilted' : 'popup.door.tiltedAssumed' : 'popup.statusUnknown');
 }
 
-export function doorDuration(state: HAState | undefined, now = Date.now()): string {
-  if (!state || !['on', 'open', 'off', 'closed'].includes(state.state)) return 'Dauer unbekannt';
+export function doorDuration(state: HAState | undefined, t: Translate, now = Date.now()): string {
+  if (!state || !['on', 'open', 'off', 'closed'].includes(state.state)) return t('popup.door.durationUnknown');
   const changed = state.last_changed ? Date.parse(state.last_changed) : NaN;
-  if (!Number.isFinite(changed) || changed > now) return 'Dauer unbekannt';
+  if (!Number.isFinite(changed) || changed > now) return t('popup.door.durationUnknown');
   const seconds = Math.floor((now - changed) / 1000);
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} Tage ${hours % 24} h`;
+  return hours < 24 ? `${hours} h ${minutes % 60} min` : t('popup.door.durationDays', { days: Math.floor(hours / 24), hours: hours % 24 });
 }
 
 /** Next time a contact's inferred pose can change; closed/entrance doors need no timer. */

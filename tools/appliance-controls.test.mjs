@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveApplianceControls, applianceControlOffline, programOptions, rankPrograms, programStartsFromHistory, countProgramStarts, programLabel } from '../src/services/applianceControls.ts';
+import { de, en } from './translate.mjs';
 
 const registry = [
   {entity_id:'sensor.washer',device_id:'washer'},
@@ -41,5 +42,6 @@ test('program usage comes from recorder starts, ignoring short power gaps mid-cy
   const starts=programStartsFromHistory(programs,runs,s=>s==='on');
   assert.deepEqual(Object.values(starts),['Drum Clean Pr Machineclean','Express Pr Absolutewash49Min','Synthetic Pr Synthetics']);
   assert.deepEqual(countProgramStarts({...starts,'2026-10-18T19:16:52.000Z':'Synthetic Pr Synthetics'}),{'Drum Clean Pr Machineclean':1,'Express Pr Absolutewash49Min':1,'Synthetic Pr Synthetics':2});
-  assert.equal(programLabel('Cotton Pr Eco40-60'),'Eco 40-60'); assert.equal(programLabel('Synthetic Pr Synthetics'),'Pflegeleicht'); assert.equal(programLabel('Neu Pr Mystery'),'Mystery'); assert.equal(programLabel('Plain'),'Plain');
+  assert.equal(programLabel('Cotton Pr Eco40-60',de),'Eco 40-60'); assert.equal(programLabel('Synthetic Pr Synthetics',de),'Pflegeleicht'); assert.equal(programLabel('Neu Pr Mystery',de),'Mystery'); assert.equal(programLabel('Plain',de),'Plain');
+  assert.deepEqual(['Synthetic Pr Synthetics','Express Pr 20Min3Kg','Neu Pr Mystery'].map(option=>programLabel(option,en)),['Synthetics','20 min 3 kg','Mystery']);
 });

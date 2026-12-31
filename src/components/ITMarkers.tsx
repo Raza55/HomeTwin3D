@@ -4,10 +4,10 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { AppConfig, HAState, ITConfig, ITDevice, ITAction } from '../types';
 import { useLatest, useMapMarkers } from './useMapMarkers';
-import { itStatus, itStatusLabel, itMetric, itActionAvailable, itCommand, itNeedsConfirmation, itPrimaryAction, validateIT } from '../services/itState';
+import { itStatus, itMetric, itActionAvailable, itCommand, itNeedsConfirmation, itPrimaryAction, validateIT, ITConfigError } from '../services/itState';
 import { getActiveHAConnection } from '../services/haWebSocket';
 import { commandErrorText } from '../services/commandError';
-import { useTranslation } from '../contexts/LanguageContext';
+import { useLanguage } from '../contexts/LanguageContext';
 import EntityPicker from './EntityPicker';
 import './ITMarkers.css';
 import { useConfiguredEntityStates } from '../services/entityStateSignal';
@@ -21,7 +21,7 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
   onCommand?:(domain:string,service:string,entityId:string)=>Promise<unknown>;
 }) {
   useConfiguredEntityStates(config, o => Boolean(o.it));
-  const t=useTranslation();
+  const {t,language}=useLanguage();
   const refs=useRef<Record<string,HTMLButtonElement|null>>({});
   const pending=useRef(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -70,26 +70,26 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
     const statuses=o.it!.devices.map(d=>itStatus(d,states,connected));
     const status=statuses.includes('on')?'on':statuses.every(s=>s==='off')?'off':statuses.includes('unassigned')?'unassigned':'unknown';
     const Icon=o.it!.kind==='rack'?Server:Monitor;
-    return <button key={o.id} ref={el=>{refs.current[o.id]=el;}} className={`it-marker is-${status}`} title={`${o.label} · ${itStatusLabel[status]}`} aria-label={`${o.label} öffnen`} aria-expanded={open===o.id} aria-haspopup="dialog" onClick={()=>onOpen(open===o.id?null:o.id)}><Icon size={20}/>{status==='unassigned'&&<span>+</span>}</button>;
+    return <button key={o.id} ref={el=>{refs.current[o.id]=el;}} className={`it-marker is-${status}`} title={`${o.label} · ${t(`popup.it.status.${status}`)}`} aria-label={t('popup.it.open',{name:o.label})} aria-expanded={open===o.id} aria-haspopup="dialog" onClick={()=>onOpen(open===o.id?null:o.id)}><Icon size={20}/>{status==='unassigned'&&<span>+</span>}</button>;
   })}{current&&<div className="it-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget&&!draft)onOpen(null);}}><section className={`it-popup ${current.it!.kind==='rack'?'is-rack':''}`} role="dialog" aria-modal="true" aria-label={current.label}>
-    <header><Server size={20}/><div><strong>{current.label}</strong><small>{current.room} · {draft?'Entitäten zuordnen':'Systemübersicht'}</small></div><button aria-label="IT-Geräte zuordnen" disabled={busy} onClick={()=>{setDraft(structuredClone(current.it!));setConfirmation(null);}}><Pencil size={17}/></button><button aria-label="IT-Übersicht schließen" onClick={()=>onOpen(null)}><X size={20}/></button></header>
-    {!connected&&<p className="it-warning">Home Assistant ist nicht verbunden.</p>}
-    {draft?<form onSubmit={e=>{e.preventDefault();try{validateIT(draft);onSave(current.id,draft);setDraft(null);setError('');}catch(e){setError(String(e));}}}>
+    <header><Server size={20}/><div><strong>{current.label}</strong><small>{current.room} · {draft?t('popup.it.assignEntities'):t('popup.it.overview')}</small></div><button aria-label={t('popup.it.assign')} disabled={busy} onClick={()=>{setDraft(structuredClone(current.it!));setConfirmation(null);}}><Pencil size={17}/></button><button aria-label={t('popup.it.close')} onClick={()=>onOpen(null)}><X size={20}/></button></header>
+    {!connected&&<p className="it-warning">{t('popup.haOffline')}</p>}
+    {draft?<form onSubmit={e=>{e.preventDefault();try{validateIT(draft);onSave(current.id,draft);setDraft(null);setError('');}catch(e){setError(e instanceof ITConfigError?`${e.name}: ${t(`popup.it.invalid.${e.part}`)}`:String(e));}}}>
       {draft.devices.map((d,i)=><fieldset key={d.id}><legend>{d.label}</legend>
-        <label>Online-/An-Aus-Status<EntityPicker value={d.statusEntityId} onChange={v=>change(i,n=>{n.statusEntityId=v;})} entities={options.filter(e=>/^(switch|binary_sensor|sensor|device_tracker)\./.test(e.entity_id))}/></label>
-        <label>Statusauswertung<select value={d.statusMode} onChange={e=>change(i,n=>{n.statusMode=e.target.value as ITDevice['statusMode'];})}><option value="power">An/Aus</option><option value="connection">Verbunden/Abwesend</option><option value="telemetry">Erreichbarer Messwert</option></select></label>
-        {d.kind==='pc'&&<label>Bildschirm-Kamera<EntityPicker value={d.screenshotEntityId??''} onChange={v=>change(i,n=>{n.screenshotEntityId=v;})} entities={options.filter(e=>e.entity_id.startsWith('camera.'))}/></label>}
+        <label>{t('popup.it.statusEntity')}<EntityPicker value={d.statusEntityId} onChange={v=>change(i,n=>{n.statusEntityId=v;})} entities={options.filter(e=>/^(switch|binary_sensor|sensor|device_tracker)\./.test(e.entity_id))}/></label>
+        <label>{t('popup.it.statusMode')}<select value={d.statusMode} onChange={e=>change(i,n=>{n.statusMode=e.target.value as ITDevice['statusMode'];})}><option value="power">{t('popup.it.mode.power')}</option><option value="connection">{t('popup.it.mode.connection')}</option><option value="telemetry">{t('popup.it.mode.telemetry')}</option></select></label>
+        {d.kind==='pc'&&<label>{t('popup.it.screenCamera')}<EntityPicker value={d.screenshotEntityId??''} onChange={v=>change(i,n=>{n.screenshotEntityId=v;})} entities={options.filter(e=>e.entity_id.startsWith('camera.'))}/></label>}
         {d.metrics.map((m,j)=><label key={m.key}>{m.label}<EntityPicker value={m.entityId} onChange={v=>change(i,n=>{n.metrics[j].entityId=v;})} entities={options.filter(e=>/^(sensor|binary_sensor|switch|device_tracker|update)\./.test(e.entity_id))}/></label>)}
         {d.actions.map((a,j)=><label key={a.id}>{a.label}<EntityPicker value={a.entityId} onChange={v=>change(i,n=>{n.actions[j].entityId=v;})} entities={options.filter(e=>e.entity_id.startsWith(a.kind==='button'?'button.':'switch.'))}/></label>)}
-      </fieldset>)}<div className="it-actions"><button type="submit">Zuordnung speichern</button><button type="button" onClick={()=>setDraft(null)}>Abbrechen</button></div>
+      </fieldset>)}<div className="it-actions"><button type="submit">{t('popup.it.save')}</button><button type="button" onClick={()=>setDraft(null)}>{t('common.cancel')}</button></div>
     </form>:<div className="it-grid">{current.it!.devices.map(d=>{
       const status=itStatus(d,states,connected);
-      return <article key={d.id} className="it-device"><div className="it-device-title"><h3>{d.label}</h3><span className={`it-state is-${status}`}><i/>{itStatusLabel[status]}</span></div>
-        {status==='unassigned'?<p className="it-hint">Für diesen PC sind noch keine Hassio-Entitäten zugeordnet. Über den Stift kannst du die gleichen Messwerte und Schalter für diesen Rechner verbinden.</p>:<dl>{d.metrics.filter(m=>m.entityId).map(m=><div key={m.key}><dt>{m.label}</dt><dd className={states[m.entityId]?.state==='warning'&&status==='on'?'it-warning':''}>{itMetric(m,states,status==='on',now)}</dd></div>)}</dl>}
-        <div className="it-actions">{d.actions.filter(a=>a.entityId).map(a=><button key={a.id} disabled={busy||!itActionAvailable(a,d,states,connected)} className={a.kind==='toggle'?'it-power':''} aria-label={`${d.label}: ${a.label}`} aria-pressed={a.kind==='toggle'?states[a.entityId]?.state==='on':undefined} onClick={()=>void send(d,a)}>{a.kind==='toggle'&&<Power size={15}/>} {a.kind==='toggle'?`${a.label}: ${states[a.entityId]?.state==='on'?'Ausschalten':'Einschalten'}`:a.label}</button>)}</div>
+      return <article key={d.id} className="it-device"><div className="it-device-title"><h3>{d.label}</h3><span className={`it-state is-${status}`}><i/>{t(`popup.it.status.${status}`)}</span></div>
+        {status==='unassigned'?<p className="it-hint">{t('popup.it.unassignedHint')}</p>:<dl>{d.metrics.filter(m=>m.entityId).map(m=><div key={m.key}><dt>{m.label}</dt><dd className={states[m.entityId]?.state==='warning'&&status==='on'?'it-warning':''}>{itMetric(m,states,status==='on',{t,language},now)}</dd></div>)}</dl>}
+        <div className="it-actions">{d.actions.filter(a=>a.entityId).map(a=><button key={a.id} disabled={busy||!itActionAvailable(a,d,states,connected)} className={a.kind==='toggle'?'it-power':''} aria-label={`${d.label}: ${a.label}`} aria-pressed={a.kind==='toggle'?states[a.entityId]?.state==='on':undefined} onClick={()=>void send(d,a)}>{a.kind==='toggle'&&<Power size={15}/>} {a.kind==='toggle'?`${a.label}: ${states[a.entityId]?.state==='on'?t('modal.turnOff'):t('modal.turnOn')}`:a.label}</button>)}</div>
       </article>;
     })}</div>}
-    {confirmation&&<div className="it-confirm" role="alert"><p>{confirmation.device.label}: {confirmation.action.label}{confirmation.action.kind==='button'?'':' ausschalten'}?</p><button disabled={busy} onClick={()=>runConfirmed(confirmation)}>Bestätigen</button><button onClick={()=>setConfirmation(null)}>Abbrechen</button></div>}
-    {busy&&<p role="status">Befehl wird gesendet …</p>}{error&&<p role="alert">{error}</p>}
+    {confirmation&&<div className="it-confirm" role="alert"><p>{t(confirmation.action.kind==='button'?'popup.it.confirm':'popup.it.confirmOff',{device:confirmation.device.label,action:confirmation.action.label})}</p><button disabled={busy} onClick={()=>runConfirmed(confirmation)}>{t('common.confirm')}</button><button onClick={()=>setConfirmation(null)}>{t('common.cancel')}</button></div>}
+    {busy&&<p role="status">{t('popup.sending')}</p>}{error&&<p role="alert">{error}</p>}
   </section></div>}</>;
 }

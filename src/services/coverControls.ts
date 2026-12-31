@@ -27,6 +27,7 @@ export function sleepButtonMode(states:(HAState|undefined|null)[]):'sleep'|'wake
  const {action,moving}=sleepingCoverAction(states);
  return moving?'stop':action==='open_cover'?'wake':'sleep';
 }
+/** Covers in the same room; without a known room the name stays empty. */
 export function coverRoom(config:AppConfig,entityId:string,inventory:MatchEntity[]=[]){
  const objects=config.model?.floorplan?.objects??[];
  const current=objects.find(o=>o.domain==='cover'&&o.entityId===entityId);
@@ -36,8 +37,8 @@ export function coverRoom(config:AppConfig,entityId:string,inventory:MatchEntity
  if(area){
   const mapped=new Set([...(config.blinds??[]).map(b=>b.entityId),...objects.filter(o=>o.domain==='cover').map(o=>o.entityId)]);
   const ids=[...mapped].filter(id=>id&&(inventory.find(e=>e.entity_id===id)?.areaId||objects.find(o=>o.domain==='cover'&&o.entityId===id)?.haAreaId)===area);
-  return {name:registered?.areaName||room||'Raum',ids:ids.length?ids:[entityId]};
+  return {name:registered?.areaName||room||'',ids:ids.length?ids:[entityId]};
  }
  const ids=objects.filter(o=>o.domain==='cover'&&o.entityId && (current?.haAreaId&&o.haAreaId ? current.haAreaId===o.haAreaId : !!room&&o.room?.trim()===room)).map(o=>o.entityId);
- return {name:room||'Raum',ids:[...new Set(ids.length?ids:[entityId])]};
+ return {name:room||'',ids:[...new Set(ids.length?ids:[entityId])]};
 }

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mapToModel, parseEcovacsPosition, vacuumPollDelay, validateVacuumTracking } from '../src/services/vacuumPosition.ts';
 import { applyFloorplanMappings, collectFloorplanBindings, importFloorplanBindings, mergeFloorplan, validateManifest } from '../src/services/floorplanImport.ts';
+import { de, en } from './translate.mjs';
 
 const tracking = { positionEntityId: 'vacuum.robot_map', mapTransform: [0.001, 0, 2, 0, -0.001, 3] };
 const response = (pos, chargePos = []) => ({ 'vacuum.robot_map': { ret: 'ok', resp: { body: { code: 0, data: { deebotPos: pos, chargePos } } } } });
@@ -57,17 +58,23 @@ test('keeps the map assignment across model reimports and binding files', () => 
 });
 
 test('robot controls follow the most active integration', async () => {
-  const { vacuumState, vacuumView, vacuumService } = await import('../src/services/vacuumControl.ts');
+  const { vacuumState, vacuumView, vacuumService, fanSpeedLabel } = await import('../src/services/vacuumControl.ts');
   const s = (state) => ({ state, attributes: {} });
   assert.equal(vacuumState(s('docked'), s('cleaning')).state, 'cleaning');
   assert.equal(vacuumState(undefined, s('paused')).state, 'paused');
-  const cleaning = vacuumView(s('cleaning'), true);
+  const cleaning = vacuumView(s('cleaning'), true, de);
   assert.deepEqual([cleaning.canPause, cleaning.canResume, cleaning.canReturn, cleaning.canStop, cleaning.canStart], [true, false, true, true, false]);
-  const paused = vacuumView(s('paused'), true);
+  const paused = vacuumView(s('paused'), true, de);
   assert.deepEqual([paused.canPause, paused.canResume, paused.canStop, paused.canStart], [false, true, true, false]);
-  const docked = vacuumView(s('docked'), true);
+  const docked = vacuumView(s('docked'), true, de);
   assert.deepEqual([docked.canStart, docked.canReturn, docked.canStop], [true, false, false]);
-  assert.equal(vacuumView(s('cleaning'), false).available, false);
+  assert.equal(vacuumView(s('cleaning'), false, de).available, false);
+  const labels = { cleaning: ['Reinigt', 'Cleaning'], returning: ['Fährt zur Station', 'Returning to the dock'], paused: ['Pausiert', 'Paused'], error: ['Fehler', 'Error'],
+    idle: ['Bereit', 'Ready'], docked: ['In der Station', 'Docked'], unavailable: ['Nicht erreichbar', 'Unreachable'] };
+  for (const [value, expected] of Object.entries(labels)) assert.deepEqual([de, en].map(t => vacuumView(s(value), true, t).label), expected, value);
+  assert.deepEqual([de, en].map(t => vacuumView(s('cleaning'), false, t).label), ['Keine Verbindung', 'No connection']);
+  assert.deepEqual(['quiet', 'standard', 'max_plus', 'extra_strong'].map(speed => fanSpeedLabel(speed, de)), ['Leise', 'Normal', 'Max+', 'extra strong']);
+  assert.deepEqual(['quiet', 'standard', 'max_plus', 'extra_strong'].map(speed => fanSpeedLabel(speed, en)), ['Quiet', 'Normal', 'Max+', 'extra strong']);
   assert.equal(vacuumService('resume'), 'start');
   assert.equal(vacuumService('return'), 'return_to_base');
 });

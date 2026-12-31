@@ -269,7 +269,10 @@ test('at dusk the board is operated by hand: all living-room blinds, then a lamp
   assert.equal(requests[0].entityId, 'cover.wohnzimmer');
   assert.equal(requests[0].position, 0);
   assert.ok(['light.wohnzimmer_hue_play', 'light.wohnzimmer_stehlampe'].includes(requests[1].entityId));
-  assert.equal(requests[1].swatch, 'Violett');
+  assert.equal(requests[1].swatch, 'violet');
+  const log = live.engine.getSnapshot().log.map(entry => entry.text).find(text => text.de.startsWith('Board: Lampe'));
+  assert.match(log.de, /Violett/);
+  assert.match(log.en, /Violet,/);
   // Blinds the popup did not reach (another HA area) follow a moment later.
   assert.equal(live.states.get('cover.wohnzimmer').attributes.current_position, 0);
   // The other rooms still close on their own.

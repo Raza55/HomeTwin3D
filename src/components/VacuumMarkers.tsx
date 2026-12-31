@@ -34,7 +34,7 @@ export default function VacuumMarkers({ scene, config, states, connected, open, 
   const objects = config.model?.floorplan?.objects.filter(o => o.domain === 'vacuum' && o.entityId) ?? [];
   const current = objects.find(o => o.id === open);
   const state = current ? vacuumState(...robotStates(current, states)) : undefined;
-  const view = vacuumView(state, connected);
+  const view = vacuumView(state, connected, t);
   // Suction power lives on whichever integration reports a speed list.
   const fanState = current && robotStates(current, states).find(s => Array.isArray(s?.attributes.fan_speed_list));
 
@@ -92,38 +92,38 @@ export default function VacuumMarkers({ scene, config, states, connected, open, 
   const toggleRoom = (areaId: string) => setSelected(list => list.includes(areaId) ? list.filter(id => id !== areaId) : [...list, areaId]);
 
   return <>{objects.map(o => {
-    const v = vacuumView(vacuumState(...robotStates(o, states)), connected);
+    const v = vacuumView(vacuumState(...robotStates(o, states)), connected, t);
     return <button key={o.id} ref={el => { refs.current[o.id] = el; }}
       className={`vacuum-marker ${v.active ? 'is-active' : ''} ${v.value === 'paused' || v.value === 'error' ? 'needs-attention' : ''}`}
-      title={`${o.label} · ${v.label}`} aria-label={`${o.label} steuern · ${v.label}`} aria-expanded={open === o.id} aria-haspopup="dialog"
+      title={`${o.label} · ${v.label}`} aria-label={`${t('popup.control', { name: o.label })} · ${v.label}`} aria-expanded={open === o.id} aria-haspopup="dialog"
       onClick={() => onOpen(open === o.id ? null : o.id)}>
       <CircleDot size={18}/>{(v.active || v.value === 'paused') && <span className="vacuum-caption">{v.label}</span>}
     </button>;
-  })}{current && <section ref={panel} className="vacuum-popup" role="dialog" aria-label={`${current.label} steuern`}>
-    <header><CircleDot size={20}/><strong>{current.label}</strong><button aria-label="Saugrobotersteuerung schließen" onClick={() => onOpen(null)}><X size={18}/></button></header>
+  })}{current && <section ref={panel} className="vacuum-popup" role="dialog" aria-label={t('popup.control', { name: current.label })}>
+    <header><CircleDot size={20}/><strong>{current.label}</strong><button aria-label={t('popup.robot.close')} onClick={() => onOpen(null)}><X size={18}/></button></header>
     <p className={view.active ? 'vacuum-running' : ''} role="status">{view.label}</p>
     {(view.active || view.value === 'paused') && <div className="vacuum-actions">
-      {view.canPause && <button disabled={busy} onClick={() => command('pause')}><Pause size={16}/>Pause</button>}
-      {view.canResume && <button disabled={busy} onClick={() => command('resume')}><Play size={16}/>Fortsetzen</button>}
-      <button disabled={busy || !view.canReturn} onClick={() => command('return')}><House size={16}/>Zur Station</button>
-      <button disabled={busy || !view.canStop} onClick={() => command('stop')}><Square size={14}/>Stopp</button>
+      {view.canPause && <button disabled={busy} onClick={() => command('pause')}><Pause size={16}/>{t('popup.robot.pause')}</button>}
+      {view.canResume && <button disabled={busy} onClick={() => command('resume')}><Play size={16}/>{t('popup.robot.resume')}</button>}
+      <button disabled={busy || !view.canReturn} onClick={() => command('return')}><House size={16}/>{t('popup.robot.return')}</button>
+      <button disabled={busy || !view.canStop} onClick={() => command('stop')}><Square size={14}/>{t('popup.stop')}</button>
     </div>}
     {!view.active && view.value !== 'paused' && <>
       <fieldset className="vacuum-rooms" disabled={busy || !view.canStart}>
-        <legend>Räume</legend>
-        {rooms === null ? <small>Räume werden geladen …</small>
+        <legend>{t('popup.robot.rooms')}</legend>
+        {rooms === null ? <small>{t('popup.robot.roomsLoading')}</small>
           : rooms.length ? rooms.map(room => <button key={room.areaId} aria-pressed={selected.includes(room.areaId)} onClick={() => toggleRoom(room.areaId)}>{room.name}</button>)
-          : <small>Keine Räume zugeordnet. In Home Assistant beim Saugroboter die Räume den Bereichen zuordnen.</small>}
+          : <small>{t('popup.robot.roomsMissing')}</small>}
       </fieldset>
       <button className="vacuum-start" disabled={busy || !view.canStart || !selected.length} onClick={cleanRooms}>
-        {selected.length ? `${selected.length === 1 ? '1 Raum' : `${selected.length} Räume`} reinigen` : 'Räume wählen'}</button>
-      <button className="vacuum-all" disabled={busy || !view.canStart} onClick={() => command('start')}>Ganze Wohnung reinigen</button>
-      {view.value !== 'docked' && <button className="vacuum-all" disabled={busy || !view.canReturn} onClick={() => command('return')}><House size={16}/>Zur Station</button>}
+        {!selected.length ? t('popup.robot.chooseRooms') : selected.length === 1 ? t('popup.robot.cleanOne') : t('popup.robot.cleanMany', { count: selected.length })}</button>
+      <button className="vacuum-all" disabled={busy || !view.canStart} onClick={() => command('start')}>{t('popup.robot.cleanAll')}</button>
+      {view.value !== 'docked' && <button className="vacuum-all" disabled={busy || !view.canReturn} onClick={() => command('return')}><House size={16}/>{t('popup.robot.return')}</button>}
     </>}
-    {fanState && <label className="vacuum-fan">Saugkraft<select aria-label="Saugkraft" disabled={busy || !view.available}
+    {fanState && <label className="vacuum-fan">{t('popup.robot.suction')}<select aria-label={t('popup.robot.suction')} disabled={busy || !view.available}
       value={String(fanState.attributes.fan_speed ?? '')} onChange={e => void call('set_fan_speed', fanState.entity_id, { fan_speed: e.target.value })}>
-      {(fanState.attributes.fan_speed_list as string[]).map(speed => <option key={speed} value={speed}>{fanSpeedLabel(speed)}</option>)}
+      {(fanState.attributes.fan_speed_list as string[]).map(speed => <option key={speed} value={speed}>{fanSpeedLabel(speed, t)}</option>)}
     </select></label>}
-    {busy && <p role="status">Befehl wird gesendet …</p>}{error && <p role="alert">{error}</p>}
+    {busy && <p role="status">{t('popup.sending')}</p>}{error && <p role="alert">{error}</p>}
   </section>}</>;
 }

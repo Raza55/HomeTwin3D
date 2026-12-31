@@ -11,11 +11,13 @@ import { useMapMarkers } from './useMapMarkers';
 import { createDoorRigs, doorMarkerAnchor } from '../babylon/DoorAnimation';
 import './BatteryWarningMarkers.css';
 import { useEntityStatesVersion } from '../services/entityStateSignal';
+import { useTranslation } from '../contexts/LanguageContext';
 
 export default function BatteryWarningMarkers({ scene, config, states, connected, registryOverride }: {
   scene: Scene; config: AppConfig; states: Record<string, HAState>; connected: boolean;
   registryOverride?: BatteryRegistryEntry[];
 }) {
+  const t = useTranslation();
   const [registry, setRegistry] = useState<BatteryRegistryEntry[]>([]);
   const refs = useRef<Record<string, HTMLSpanElement | null>>({});
   useEffect(() => {
@@ -45,9 +47,9 @@ export default function BatteryWarningMarkers({ scene, config, states, connected
     const list = (config.model?.floorplan?.objects ?? []).filter(o => o.entityId && /^(sensor|binary_sensor|lock)\./.test(o.entityId)).map(o => ({
       id: o.id, entityId: o.entityId, label: o.label, anchorId: o.doorLock?.doorId ?? o.id, water: '',
     }));
-    for (const sensor of WATER_LEAK_SENSORS) list.push({ id: sensor.entityId, entityId: sensor.entityId, label: `Wassersensor ${sensor.location}`, anchorId: '', water: sensor.anchor });
+    for (const sensor of WATER_LEAK_SENSORS) list.push({ id: sensor.entityId, entityId: sensor.entityId, label: t('popup.warning.waterSensor', { location: t(sensor.location) }), anchorId: '', water: sensor.anchor });
     return list;
-  }, [config]);
+  }, [config, t]);
   const deviceRows = (entityId: string) => {
     const deviceId = index.byEntity.get(entityId);
     return deviceId ? index.byDevice.get(deviceId) ?? [] : [];
@@ -58,7 +60,7 @@ export default function BatteryWarningMarkers({ scene, config, states, connected
     [candidates, index]);
   useEntityStatesVersion(watchIds);
   const warnings = candidates.flatMap(candidate => {
-    const messages = batteryWarnings(candidate.entityId, deviceRows(candidate.entityId), states, connected);
+    const messages = batteryWarnings(candidate.entityId, deviceRows(candidate.entityId), states, connected, t);
     return messages.length ? [{ ...candidate, text: `${candidate.label}: ${[...new Set(messages)].join(' · ')}` }] : [];
   });
   const key = warnings.map(w => w.id).join('|');

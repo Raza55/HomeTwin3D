@@ -29,7 +29,7 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
   const [draft, setDraft] = useState<number | null>(null);
   const objects = config.model?.floorplan?.objects.filter(o => o.echo) ?? [];
   const current = objects.find(o => o.id === open && o.echo);
-  const state = current ? echoState(states[current.entityId], connected) : null;
+  const state = current ? echoState(states[current.entityId], connected, t) : null;
   useEffect(() => { setError(''); setDraft(null); }, [open, connected, state?.volume]);
   useEffect(() => {
     const outside = (event: PointerEvent) => {
@@ -47,7 +47,7 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
       id: o.id, element: () => refs.current[o.id], occlude: true, display: 'flex',
       // Long press: play / pause.
       primaryAction: o.entityId ? () => {
-        const value = echoState(latest.current.states[o.entityId], latest.current.connected), ha = getActiveHAConnection();
+        const value = echoState(latest.current.states[o.entityId], latest.current.connected, t), ha = getActiveHAConnection();
         const service = value.active ? 'media_pause' : 'media_play';
         if (!value.available || !value.supports(service) || !ha?.isConnected) return false;
         void sendActiveCommand('media_player', service, o.entityId);
@@ -74,28 +74,28 @@ export default function EchoMarkers({ scene, config, states, connected, open, on
     finally { pending.current = false; setBusy(false); setDraft(null); }
   };
   return <>{objects.map(o => {
-    const value = echoState(states[o.entityId], connected);
+    const value = echoState(states[o.entityId], connected, t);
     return <button key={o.id} ref={el => { refs.current[o.id] = el; }}
       className={`echo-map-marker ${!o.entityId ? 'is-unassigned' : !value.available ? 'is-unavailable' : value.active ? 'is-active' : value.value === 'paused' ? 'is-paused' : ''}`}
-      title={`${o.label} · ${!o.entityId ? 'Zuordnen' : value.label}${value.muted ? ' · Stumm' : ''}`}
-      aria-label={`${o.label} · ${!o.entityId ? 'Zuordnen' : value.label}`} aria-expanded={open === o.id} aria-haspopup="dialog"
+      title={`${o.label} · ${!o.entityId ? t('popup.assign') : value.label}${value.muted ? ` · ${t('popup.echo.muted')}` : ''}`}
+      aria-label={`${o.label} · ${!o.entityId ? t('popup.assign') : value.label}`} aria-expanded={open === o.id} aria-haspopup="dialog"
       onClick={() => o.entityId ? onOpen(open === o.id ? null : o.id) : onAssign(o.id)}>
       <EchoIcon kind={o.echo!.kind}/>{!o.entityId && <span className="echo-badge">+</span>}
       {o.entityId && (value.active || value.value === 'paused' || value.muted) && <span className="echo-badge">{value.muted ? '×' : value.value === 'paused' ? 'Ⅱ' : '▶'}</span>}
     </button>;
-  })}{current && state && <section ref={panel} className="echo-popup" role="dialog" aria-label={`${current.label} steuern`}>
-    <header><EchoIcon kind={current.echo!.kind} size={20}/><strong>{current.label}</strong><button aria-label="Echo zuordnen" onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={15}/></button><button aria-label="Echo-Steuerung schließen" onClick={() => onOpen(null)}><X size={18}/></button></header>
-    <p role="status">{state.label}{state.muted ? ' · Stumm' : ''}</p>
+  })}{current && state && <section ref={panel} className="echo-popup" role="dialog" aria-label={t('popup.control', { name: current.label })}>
+    <header><EchoIcon kind={current.echo!.kind} size={20}/><strong>{current.label}</strong><button aria-label={t('popup.echo.assign')} onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={15}/></button><button aria-label={t('popup.echo.close')} onClick={() => onOpen(null)}><X size={18}/></button></header>
+    <p role="status">{state.label}{state.muted ? ` · ${t('popup.echo.muted')}` : ''}</p>
     {state.title && <p className="echo-title">{state.title}</p>}
     <div className="echo-actions">{([
-      ['turn_on', 'An'], ['turn_off', 'Aus'], ['media_play', 'Abspielen'], ['media_pause', 'Pause'],
-      ['media_stop', 'Stopp'], ['media_previous_track', 'Zurück'], ['media_next_track', 'Weiter'],
-    ] as const).filter(([service]) => state.supports(service)).map(([service, label]) => <button key={service} disabled={busy} onClick={() => void send(service)}>{label}</button>)}</div>
-    {state.supports('volume_set') && <label>Lautstärke <output>{draft ?? state.volume ?? '–'} %</output><input aria-label="Echo-Lautstärke" type="range" min={0} max={100} step={1} value={draft ?? state.volume ?? 0} disabled={busy}
+      ['turn_on', 'popup.on'], ['turn_off', 'common.off'], ['media_play', 'popup.echo.play'], ['media_pause', 'popup.echo.pause'],
+      ['media_stop', 'popup.stop'], ['media_previous_track', 'popup.echo.previous'], ['media_next_track', 'popup.echo.next'],
+    ] as const).filter(([service]) => state.supports(service)).map(([service, label]) => <button key={service} disabled={busy} onClick={() => void send(service)}>{t(label)}</button>)}</div>
+    {state.supports('volume_set') && <label>{t('modal.volume')} <output>{t('popup.percent', { value: draft ?? state.volume ?? '–' })}</output><input aria-label={t('popup.echo.volumeLabel')} type="range" min={0} max={100} step={1} value={draft ?? state.volume ?? 0} disabled={busy}
       onChange={e => setDraft(Number(e.target.value))} onPointerCancel={() => setDraft(null)}
       onPointerUp={e => void send('volume_set', { volume_level: Number(e.currentTarget.value) / 100 })}
       onKeyUp={e => { if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key)) void send('volume_set', { volume_level: Number(e.currentTarget.value) / 100 }); }}/></label>}
-    {state.supports('volume_mute') && <button className="echo-mute" disabled={busy} aria-pressed={state.muted} onClick={() => void send('volume_mute', { is_volume_muted: !state.muted })}>{state.muted ? 'Ton an' : 'Stumm'}</button>}
+    {state.supports('volume_mute') && <button className="echo-mute" disabled={busy} aria-pressed={state.muted} onClick={() => void send('volume_mute', { is_volume_muted: !state.muted })}>{state.muted ? t('popup.echo.unmute') : t('popup.echo.mute')}</button>}
     {error && <p role="alert">{error}</p>}
   </section>}</>;
 }

@@ -7,7 +7,8 @@ import type { Scene } from '@babylonjs/core/scene.js';
 import type { AppConfig, HAState, LightConfig } from '../types';
 import type { MeshMap } from '../babylon/LightMeshFactory';
 import { floorplanId } from '../babylon/FloorplanBindings';
-import { quickLightCluster, isEnsis } from '../services/lightClusters';
+import { quickLightCluster, lightClusterName } from '../services/lightClusters';
+import { useTranslation } from '../contexts/LanguageContext';
 import './LightClusterControls.css';
 import { HUE_SYNC_AREA, HUE_SYNC_SWITCH, HUE_SYNC_COLOR, isHueSyncLocked } from '../services/hueSync';
 import { useEntityStatesVersion } from '../services/entityStateSignal';
@@ -17,6 +18,7 @@ export default function LightClusterMarkers({scene,config,meshes,states,onOpen,o
   onAssign?:(objectId:string)=>void;
   onOpen:(entityId:string,x:number,y:number,pinned:boolean)=>void;onLeave:()=>void;
 }){
+  const t=useTranslation();
   const buttons=useRef<Record<string,HTMLButtonElement|null>>({});
   const touchGesture=useRef<{x:number;y:number;moved:boolean}|null>(null);
   // Mesh maps are mutated in place during rebuilds. Track icon eligibility as well
@@ -107,5 +109,5 @@ export default function LightClusterMarkers({scene,config,meshes,states,onOpen,o
     for(const group of groups)for(const l of group){const icon=meshes[l.entityId]?.touchIconMesh;if(icon){icon.setEnabled(false);icons.add(icon);}}
     return()=>{icons.forEach(m=>{if(!m.isDisposed())m.setEnabled(true);});icons.clear();};
   },[scene,key,meshes]);
-  return <>{groups.map(group=>{const locked=group.some(l=>isHueSyncLocked(l.entityId,states));const title=group.length===1?group[0].label:isEnsis(group[0].label)?'Ensis · Tisch & Decke':group[0].group?config.lightGroups?.find(g=>g.id===group[0].group)?.name??'Leuchtengruppe':/kueche|küche/i.test(group[0].label)?'Küchenspots':'Spotgruppe';return <button key={group[0].entityId} ref={el=>{buttons.current[group[0].entityId]=el;}} className={`cluster-map-marker${locked?' hue-sync-locked':''}`} aria-label={locked?`${title} · Hue Sync aktiv · gesperrt`:group.length===1?`${title} steuern`:`${group.length} ${title} steuern`} title={locked?`${title} · Hue Sync aktiv`:title} onPointerEnter={e=>{if(e.pointerType!=='touch')onOpen(group[0].entityId,e.clientX,e.clientY,false);}} onPointerLeave={onLeave} onClick={e=>{if(touchGesture.current?.moved)return;const r=e.currentTarget.getBoundingClientRect();onOpen(group[0].entityId,r.left+r.width/2,r.top+r.height/2,true);}}><Lightbulb size={16} strokeWidth={2} aria-hidden="true" />{locked&&<span className="hue-sync-lock"><LockKeyhole size={10} strokeWidth={2.5} aria-hidden="true"/></span>}</button>;})}{unassigned.map(o=><button key={o.id} ref={el=>{buttons.current[o.id]=el;}} className="cluster-map-marker unassigned-lamp-marker" aria-label={`${o.label} zuordnen`} title={`${o.label} · noch nicht zugeordnet`} onClick={()=>{if(!touchGesture.current?.moved)onAssign?.(o.id);}}><Lightbulb size={16} aria-hidden="true"/><span aria-hidden="true">+</span></button>)}</>;
+  return <>{groups.map(group=>{const locked=group.some(l=>isHueSyncLocked(l.entityId,states));const title=group.length===1?group[0].label:lightClusterName(group[0],config.lightGroups,t);return <button key={group[0].entityId} ref={el=>{buttons.current[group[0].entityId]=el;}} className={`cluster-map-marker${locked?' hue-sync-locked':''}`} aria-label={locked?t('popup.lamp.markerLocked',{name:title}):t('popup.control',{name:group.length===1?title:`${group.length} ${title}`})} title={locked?t('popup.lamp.markerSync',{name:title}):title} onPointerEnter={e=>{if(e.pointerType!=='touch')onOpen(group[0].entityId,e.clientX,e.clientY,false);}} onPointerLeave={onLeave} onClick={e=>{if(touchGesture.current?.moved)return;const r=e.currentTarget.getBoundingClientRect();onOpen(group[0].entityId,r.left+r.width/2,r.top+r.height/2,true);}}><Lightbulb size={16} strokeWidth={2} aria-hidden="true" />{locked&&<span className="hue-sync-lock"><LockKeyhole size={10} strokeWidth={2.5} aria-hidden="true"/></span>}</button>;})}{unassigned.map(o=><button key={o.id} ref={el=>{buttons.current[o.id]=el;}} className="cluster-map-marker unassigned-lamp-marker" aria-label={t('popup.assignNamed',{name:o.label})} title={`${o.label} · ${t('popup.unassignedSuffix')}`} onClick={()=>{if(!touchGesture.current?.moved)onAssign?.(o.id);}}><Lightbulb size={16} aria-hidden="true"/><span aria-hidden="true">+</span></button>)}</>;
 }

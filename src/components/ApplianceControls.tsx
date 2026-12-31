@@ -6,10 +6,12 @@ import { applianceControlOffline, countProgramStarts, mergeProgramStarts, progra
 import { applianceRunning } from '../babylon/ApplianceAnimation';
 import { fetchHistory } from '../services/haHistoryApi';
 import { useEntityStatesVersion, watchEntityStates } from '../services/entityStateSignal';
+import { useTranslation } from '../contexts/LanguageContext';
 
 export default function ApplianceControls({ appliance, entityId, states, connected, running }: {
   appliance: ApplianceConfig; entityId: string; states: Record<string, HAState>; connected: boolean; running: boolean;
 }) {
+  const t = useTranslation();
   const [registry, setRegistry] = useState<ApplianceRegistryEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -28,7 +30,7 @@ export default function ApplianceControls({ appliance, entityId, states, connect
     const connection = getActiveHAConnection();
     if (connected && connection) void registryList<ApplianceRegistryEntry>(connection, 'entity').then(entries => {
       if (!cancelled) setRegistry(entries);
-    }).catch(() => { if (!cancelled) setFeedback('Automatische Zuordnung nicht verfügbar. Bitte über den Stift zuordnen.'); });
+    }).catch(() => { if (!cancelled) setFeedback(t('popup.appliance.autoAssignFailed')); });
     return () => { cancelled = true; };
   }, [connected, entityId]);
   const [usage, setUsage] = useState<Record<string, number> | null>(null);
@@ -56,7 +58,7 @@ export default function ApplianceControls({ appliance, entityId, states, connect
   useEffect(() => {
     if (!pendingProgram) return;
     if (program?.state === pendingProgram) { setPendingProgram(''); return; }
-    const timer = window.setTimeout(() => { setPendingProgram(''); setFeedback('Programmauswahl wurde vom Gerät noch nicht bestätigt. Bitte Zustand prüfen.'); }, 15000);
+    const timer = window.setTimeout(() => { setPendingProgram(''); setFeedback(t('popup.appliance.notConfirmed')); }, 15000);
     return () => clearTimeout(timer);
   }, [pendingProgram, program?.state]);
 
@@ -71,31 +73,31 @@ export default function ApplianceControls({ appliance, entityId, states, connect
     try {
       await connection.callService(kind === 'program' ? 'select' : 'button', kind === 'program' ? 'select_option' : 'press', target, kind === 'program' ? { option } : undefined);
       if (kind === 'start' && controls.program && options.includes(program?.state ?? '')) recordProgramStart(controls.program, program!.state);
-      if (mounted.current) setFeedback(kind === 'start' ? 'Startbefehl gesendet.' : kind === 'stop' ? 'Stopp-/Reset-Befehl gesendet.' : 'Programmauswahl gesendet.');
+      if (mounted.current) setFeedback(t(`popup.appliance.sent.${kind}`));
     } catch {
-      if (mounted.current) { setPendingProgram(''); setFeedback('Befehl fehlgeschlagen. Verbindung und Fernsteuerung am Gerät prüfen.'); }
+      if (mounted.current) { setPendingProgram(''); setFeedback(t('popup.appliance.failed')); }
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
   return <div className="appliance-controls">
-    <label>Programm<select aria-label="Waschprogramm auswählen" value={pendingProgram || (options.includes(program?.state ?? '') ? program!.state : '')}
+    <label>{t('popup.appliance.program')}<select aria-label={t('popup.appliance.selectProgram')} value={pendingProgram || (options.includes(program?.state ?? '') ? program!.state : '')}
       disabled={busy || !!pendingProgram || offline || running || !available(controls.program) || !options.length}
       onChange={event => void command('program', event.target.value)}>
-      <option value="" disabled>{options.length ? 'Programm wählen' : 'Keine Programmauswahl verfügbar'}</option>
-      {options.map(option => <option key={option} value={option}>{programLabel(option)}{counts[option] > 0 ? ` (${counts[option]}×)` : ''}</option>)}
+      <option value="" disabled>{options.length ? t('popup.chooseProgram') : t('popup.appliance.noPrograms')}</option>
+      {options.map(option => <option key={option} value={option}>{programLabel(option, t)}{counts[option] > 0 ? ` (${counts[option]}×)` : ''}</option>)}
     </select></label>
-    {presets.length > 0 && <div className="appliance-presets" role="group" aria-label="Häufige Programme">
+    {presets.length > 0 && <div className="appliance-presets" role="group" aria-label={t('popup.appliance.frequent')}>
       {presets.map(option => <button key={option} aria-pressed={(pendingProgram || program?.state) === option} title={option}
         disabled={busy || !!pendingProgram || offline || running || !available(controls.program)}
-        onClick={() => void command('program', option)}>{programLabel(option)}</button>)}
+        onClick={() => void command('program', option)}>{programLabel(option, t)}</button>)}
     </div>}
-    <p className="appliance-control-hint">{fromHistory ? 'Sortiert nach Häufigkeit laut HA Verlauf, auch Starts am Gerät.' : 'Häufig hier gestartete Programme zuerst; Zählung in diesem Browser.'}</p>
+    <p className="appliance-control-hint">{fromHistory ? t('popup.appliance.sortedByHistory') : t('popup.appliance.sortedByBrowser')}</p>
     <div className="appliance-control-actions">
-      <button disabled={busy || !!pendingProgram || offline || running || !available(controls.start)} onClick={() => void command('start')}>Start</button>
-      <button disabled={busy || offline || !available(controls.stop)} onClick={() => void command('stop')}>Stopp / Reset</button>
+      <button disabled={busy || !!pendingProgram || offline || running || !available(controls.start)} onClick={() => void command('start')}>{t('popup.appliance.start')}</button>
+      <button disabled={busy || offline || !available(controls.stop)} onClick={() => void command('stop')}>{t('popup.appliance.stopReset')}</button>
     </div>
-    {offline && <p role="status">Waschmaschine nicht verbunden.</p>}
-    {controls.remote && <p className="appliance-control-hint">Fernsteuerung: {states[controls.remote]?.state ?? 'Unbekannt'}</p>}
-    {(!controls.program || !controls.start || !controls.stop) && <p className="appliance-control-hint">Fehlende Steuerung über den Stift zuordnen.</p>}
+    {offline && <p role="status">{t('popup.appliance.offline')}</p>}
+    {controls.remote && <p className="appliance-control-hint">{t('popup.appliance.remote', { state: states[controls.remote]?.state ?? t('popup.appliance.unknown') })}</p>}
+    {(!controls.program || !controls.start || !controls.stop) && <p className="appliance-control-hint">{t('popup.appliance.controlsMissing')}</p>}
     {feedback && <p role="status">{feedback}</p>}
   </div>;
 }

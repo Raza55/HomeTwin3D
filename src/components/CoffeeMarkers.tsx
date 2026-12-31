@@ -26,8 +26,8 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
   const [selected, setSelected] = useState(''), [now, setNow] = useState(Date.now());
   const objects = config.model?.floorplan?.objects.filter(o => o.coffee) ?? [];
   const current = objects.find(o => o.id === open);
-  const value = current ? coffeeState(current, states, connected, now) : null;
-  const anyRunning = objects.some(o => coffeeState(o, states, connected, now).running);
+  const value = current ? coffeeState(current, states, connected, t, now) : null;
+  const anyRunning = objects.some(o => coffeeState(o, states, connected, t, now).running);
   const [warmerNote, setWarmerNote] = useState('');
   useEffect(() => { setError(''); setSelected(''); setWarmerNote(''); }, [open]);
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
       id: o.id, element: () => refs.current[o.id], occlude: false, display: 'flex',
       // Long press: power on / off, never while a program runs.
       primaryAction: o.entityId ? () => {
-        const value = coffeeState(o, latest.current.states, latest.current.connected, Date.now()), ha = getActiveHAConnection();
+        const value = coffeeState(o, latest.current.states, latest.current.connected, t), ha = getActiveHAConnection();
         if (!value.canPower || value.inProgress || !ha?.isConnected) return false;
         void sendActiveCommand('switch', value.on ? 'turn_off' : 'turn_on', o.entityId);
         return true;
@@ -87,51 +87,51 @@ export default function CoffeeMarkers({ scene, config, states, connected, open, 
         if (onCommand) await onCommand('home_connect', 'change_setting', entityId, setting);
         else {
           const entry = await ha!.request({ type: 'config/entity_registry/get', entity_id: entityId }) as { device_id?: string } | undefined;
-          if (!entry?.device_id) throw new Error('Gerät des Tassenwärmers nicht gefunden.');
+          if (!entry?.device_id) throw new Error(t('popup.coffee.cupWarmerMissing'));
           await ha!.request({ type: 'call_service', domain: 'home_connect', service: 'change_setting', service_data: { device_id: entry.device_id, ...setting } });
         }
-        setWarmerNote(setting.value ? 'Tassenwärmer eingeschaltet.' : 'Tassenwärmer ausgeschaltet.');
+        setWarmerNote(t(setting.value ? 'popup.coffee.cupWarmerOn' : 'popup.coffee.cupWarmerOff'));
       } else if (onCommand) await onCommand(domain, service, entityId, data);
       else await ha!.callService(domain, service, entityId, data);
     } catch (e) { setError(commandErrorText(e, t)); }
     finally { pending.current = false; setBusy(false); }
   };
   return <>{objects.map(o => {
-    const state = coffeeState(o, states, connected, now);
-    const time = state.remaining ? `Noch ${state.remainingEstimated ? 'ca. ' : ''}${state.remaining}`
-      : state.progress !== null ? `${Math.round(state.progress)} %` : state.running ? 'Startet …' : '';
+    const state = coffeeState(o, states, connected, t, now);
+    const time = state.remaining ? t(state.remainingEstimated ? 'popup.coffee.leftAbout' : 'popup.coffee.left', { time: state.remaining })
+      : state.progress !== null ? t('popup.percent', { value: Math.round(state.progress) }) : state.running ? t('popup.coffee.starting') : '';
     return <button key={o.id} ref={el => { refs.current[o.id] = el; }}
       className={`coffee-marker ${state.running ? 'is-running' : ''} ${state.inProgress && !state.running ? 'needs-attention' : ''} ${state.alerts.length ? 'needs-service' : ''}`}
-      title={[o.label, state.label, ...state.alerts].join(' · ')} aria-label={`${o.label} steuern${state.alerts.length ? ` · ${state.alerts.join(', ')}` : ''}`} aria-expanded={open === o.id} aria-haspopup="dialog"
+      title={[o.label, state.label, ...state.alerts].join(' · ')} aria-label={`${t('popup.control', { name: o.label })}${state.alerts.length ? ` · ${state.alerts.join(', ')}` : ''}`} aria-expanded={open === o.id} aria-haspopup="dialog"
       onClick={() => o.entityId ? onOpen(open === o.id ? null : o.id) : onAssign(o.id)}>
       <Coffee size={20}/>{!o.entityId && <span>+</span>}
       {state.alerts.length > 0 && <span className="coffee-alert-badge" aria-hidden="true">!</span>}
       {state.inProgress ? <span className="coffee-caption">{state.program || state.label}{time && <small>{time}</small>}</span>
         : state.alerts.length > 0 && <span className="coffee-caption coffee-caption-alert">{state.alerts.join(' · ')}</span>}
     </button>;
-  })}{current && value && <section ref={panel} className="coffee-popup" role="dialog" aria-label={`${current.label} steuern`}>
-    <header><Coffee size={20}/><strong>{current.label}</strong><button aria-label="Kaffeemaschine zuordnen" onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={16}/></button><button aria-label="Kaffeesteuerung schließen" onClick={() => onOpen(null)}><X size={18}/></button></header>
+  })}{current && value && <section ref={panel} className="coffee-popup" role="dialog" aria-label={t('popup.control', { name: current.label })}>
+    <header><Coffee size={20}/><strong>{current.label}</strong><button aria-label={t('popup.coffee.assign')} onClick={() => { onOpen(null); onAssign(current.id); }}><Pencil size={16}/></button><button aria-label={t('popup.coffee.close')} onClick={() => onOpen(null)}><X size={18}/></button></header>
     <small>Siemens TI9558X1DE · {current.room}</small>
     <p className={value.running ? 'coffee-running' : ''} role="status">{value.label}</p>
     {value.alerts.length > 0 && <ul className="coffee-alerts" role="alert">{value.alerts.map(alert => <li key={alert}><AlertTriangle size={15}/>{alert}</li>)}</ul>}
-    {value.inProgress && <dl><dt>Programm</dt><dd>{value.program || 'Nicht gemeldet'}</dd>
-      <dt>Restzeit</dt><dd>{value.remaining ? `${value.remainingEstimated ? 'ca. ' : ''}${value.remaining}` : value.running ? 'Wird berechnet …' : 'Nicht gemeldet'}</dd>
-      {value.elapsed && <><dt>Läuft seit</dt><dd>{value.elapsed}</dd></>}
+    {value.inProgress && <dl><dt>{t('popup.coffee.program')}</dt><dd>{value.program || t('popup.coffee.notReported')}</dd>
+      <dt>{t('popup.timeLeft')}</dt><dd>{value.remaining ? value.remainingEstimated ? t('popup.coffee.about', { time: value.remaining }) : value.remaining : value.running ? t('popup.coffee.calculating') : t('popup.coffee.notReported')}</dd>
+      {value.elapsed && <><dt>{t('popup.coffee.runningFor')}</dt><dd>{value.elapsed}</dd></>}
     </dl>}
-    {value.progress !== null && <label className="coffee-progress">Fortschritt {Math.round(value.progress)} %<progress max={100} value={value.progress}/></label>}
-    <div className="coffee-actions"><button disabled={busy || !value.canPower || value.inProgress || value.on} onClick={() => void send('on')}>Einschalten</button><button disabled={busy || !value.canPower || value.inProgress || !value.on} onClick={() => void send('off')}>Ausschalten</button></div>
+    {value.progress !== null && <label className="coffee-progress">{t('popup.coffee.progress', { value: Math.round(value.progress) })}<progress max={100} value={value.progress}/></label>}
+    <div className="coffee-actions"><button disabled={busy || !value.canPower || value.inProgress || value.on} onClick={() => void send('on')}>{t('modal.turnOn')}</button><button disabled={busy || !value.canPower || value.inProgress || !value.on} onClick={() => void send('off')}>{t('modal.turnOff')}</button></div>
     {value.cupWarmer && (value.cupWarmer.on !== null
-      ? <label className="coffee-warmer">Tassenwärmer<input type="checkbox" role="switch" aria-label="Tassenwärmer" checked={value.cupWarmer.on}
+      ? <label className="coffee-warmer">{t('popup.coffee.cupWarmer')}<input type="checkbox" role="switch" aria-label={t('popup.coffee.cupWarmer')} checked={value.cupWarmer.on}
         disabled={busy || !value.cupWarmer.canToggle} onChange={() => void send(value.cupWarmer!.on ? 'warmerOff' : 'warmerOn')}/></label>
-      : <div className="coffee-warmer"><span>Tassenwärmer</span><div className="coffee-warmer-buttons">
-        <button disabled={busy || !value.cupWarmer.canToggle} onClick={() => void send('warmerOn')}>An</button>
-        <button disabled={busy || !value.cupWarmer.canToggle} onClick={() => void send('warmerOff')}>Aus</button></div>
-        <small>{warmerNote || 'Zustand wird von Home Assistant gerade nicht gemeldet.'}</small></div>)}
-    {!value.inProgress && <><label className="coffee-program">Getränk<select aria-label="Kaffeeprogramm" value={value.options.includes(selected) ? selected : ''} disabled={busy || !value.available || !value.options.length} onChange={e => setSelected(e.target.value)}>
-      <option value="">Programm wählen</option>{value.options.map(option => <option key={option} value={option}>{coffeeProgram(option)}</option>)}
-    </select></label><button className="coffee-start" disabled={busy || !value.canStart || !value.options.includes(selected)} onClick={() => void send('start')}>Getränk starten</button>
+      : <div className="coffee-warmer"><span>{t('popup.coffee.cupWarmer')}</span><div className="coffee-warmer-buttons">
+        <button disabled={busy || !value.cupWarmer.canToggle} onClick={() => void send('warmerOn')}>{t('popup.on')}</button>
+        <button disabled={busy || !value.cupWarmer.canToggle} onClick={() => void send('warmerOff')}>{t('common.off')}</button></div>
+        <small>{warmerNote || t('popup.coffee.cupWarmerUnknown')}</small></div>)}
+    {!value.inProgress && <><label className="coffee-program">{t('popup.coffee.drinkLabel')}<select aria-label={t('popup.coffee.programLabel')} value={value.options.includes(selected) ? selected : ''} disabled={busy || !value.available || !value.options.length} onChange={e => setSelected(e.target.value)}>
+      <option value="">{t('popup.chooseProgram')}</option>{value.options.map(option => <option key={option} value={option}>{coffeeProgram(option, t)}</option>)}
+    </select></label><button className="coffee-start" disabled={busy || !value.canStart || !value.options.includes(selected)} onClick={() => void send('start')}>{t('popup.coffee.start')}</button>
     {value.startHint && <p className="coffee-hint">{value.startHint}</p>}</>}
-    {value.inProgress && <button className="coffee-stop" disabled={busy || !value.canStop} onClick={() => void send('stop')}>Programm stoppen</button>}
-    {busy && <p role="status">Befehl wird gesendet …</p>}{error && <p role="alert">{error}</p>}
+    {value.inProgress && <button className="coffee-stop" disabled={busy || !value.canStop} onClick={() => void send('stop')}>{t('popup.coffee.stop')}</button>}
+    {busy && <p role="status">{t('popup.sending')}</p>}{error && <p role="alert">{error}</p>}
   </section>}</>;
 }

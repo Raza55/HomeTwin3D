@@ -17,7 +17,8 @@ test('sleep action spans rooms, deduplicates shutters and never includes the bal
 test('room actions deduplicate mapped covers and exclude other rooms and empty assignments',()=>{
  const config={model:{floorplan:{objects:[object('cover.a','Wohnzimmer'),object('cover.b','Wohnzimmer'),object('cover.b','Wohnzimmer'),object('','Wohnzimmer'),object('cover.c','Schlafzimmer')]}}};
  assert.deepEqual(coverRoom(config,'cover.a').ids,['cover.a','cover.b']);
- assert.deepEqual(coverRoom(config,'cover.manual').ids,['cover.manual']);
+ assert.deepEqual(coverRoom(config,'cover.manual'),{name:'',ids:['cover.manual']});
+ assert.equal(coverRoom(config,'cover.a').name,'Wohnzimmer');
 });
 test('confirmed HA room conflicts override matching exported room labels',()=>{
  const config={model:{floorplan:{objects:[object('cover.a','Raum','one'),object('cover.b','Raum','two')]}}};

@@ -7,6 +7,13 @@ import type { RoomRole } from './cast.ts';
 
 export interface Text { de: string; en: string }
 
+/** The colour buttons of the lamp popup, with their names for the log. */
+export const SWATCH_NAMES = {
+  warm: { de: 'Warm', en: 'Warm' }, red: { de: 'Rot', en: 'Red' }, green: { de: 'Grün', en: 'Green' },
+  blue: { de: 'Blau', en: 'Blue' }, violet: { de: 'Violett', en: 'Violet' },
+} satisfies Record<string, Text>;
+export type Swatch = keyof typeof SWATCH_NAMES;
+
 /** Story day starts and ends at 05:30. Virtual minutes run 0..1440 from there. */
 export const DAY_START_CLOCK = 5 * 60 + 30;
 export const DAY_LENGTH = 1440;
@@ -66,7 +73,7 @@ export type StoryAction =
    * popup) or a blind (the popup's "all blinds in the room" buttons).
    */
   /** `swatch` + `hue`: a colour button; `kelvin`: the white temperature slider. */
-  | { type: 'control'; kind: 'light'; rooms: RoomRole[]; swatch?: string; hue?: number; kelvin?: number; brightness: number }
+  | { type: 'control'; kind: 'light'; rooms: RoomRole[]; swatch?: Swatch; hue?: number; kelvin?: number; brightness: number }
   | { type: 'control'; kind: 'blinds'; rooms: RoomRole[]; position: number }
   /** The TV Dial popup on the board: the finger picks a source (e.g. SHIELD) before the picture starts. */
   | { type: 'control'; kind: 'tv'; choice: 'shield' | 'pc' | 'playstation' | 'retropie' }
@@ -283,7 +290,7 @@ export const STORY: StoryBeat[] = [
     text: { de: 'Ein Tipp aufs Rollo im Board, dann „Alle schließen“: Die Wohnzimmer-Rollos fahren gemeinsam herunter, die übrigen schließen automatisch. Balkon und Flur bekommen warmes Licht.', en: 'A tap on the blind in the board, then “close all”: the living-room blinds go down together, the others close automatically. Balcony and hallway get warm light.' },
   }),
   beat('19:53', [
-    { type: 'control', kind: 'light', rooms: ['dining', 'living'], swatch: 'Violett', hue: 275, brightness: 45 },
+    { type: 'control', kind: 'light', rooms: ['dining', 'living'], swatch: 'violet', hue: 275, brightness: 45 },
   ], {
     id: 'board', icon: 'palette',
     title: { de: 'Das Board als Fernbedienung', en: 'The board as a remote' },

@@ -5,6 +5,7 @@ import { createLivingRoomTVDisplay } from '../src/babylon/LivingRoomTVDisplay';
 import { updateDisplayTexture } from '../src/babylon/DisplayMeshFactory';
 import { drawTVMediaScreen } from '../src/babylon/TVMediaScreen';
 import { LIVING_ROOM_TV as route, resolveTVScreen } from '../src/services/tvMedia';
+import { storedTranslate as t } from '../src/i18n/translate';
 import type { HAState } from '../src/types';
 
 const states:Record<string,HAState>={
@@ -17,8 +18,8 @@ poster.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.o
 await poster.decode();
 let entry:ReturnType<typeof createLivingRoomTVDisplay>;
 function redraw(){
-  const content=resolveTVScreen(states,route);
-  drawTVMediaScreen(document.querySelector<HTMLCanvasElement>('#screen')!.getContext('2d')!,content,content.kind==='shield'?poster:undefined);
+  const content=resolveTVScreen(states,route,t);
+  drawTVMediaScreen(document.querySelector<HTMLCanvasElement>('#screen')!.getContext('2d')!,content,t,content.kind==='shield'?poster:undefined);
   document.querySelector('#status')!.textContent=`${content.kind} · ${content.title} · ${content.status}`;
   if(entry)updateDisplayTexture(entry,states);
 }

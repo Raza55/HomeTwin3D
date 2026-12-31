@@ -12,6 +12,7 @@ import { floorplanId } from '../babylon/FloorplanBindings';
 import { assignmentOwners, saveFloorplanAssignment } from '../services/floorplanReassignment';
 import { isDoorContact, suggestFloorplanMatches } from '../services/floorplanMatching';
 import { loadMatchingInventory, type MatchingInventory } from '../services/matchingInventory';
+import { errorText } from '../services/textError';
 import EntityPicker from './EntityPicker';
 import './VisualMatchingGuide.css';
 
@@ -49,8 +50,8 @@ export default function VisualMatchingGuide({ scene, initialConfig, onSave, onCl
   const owners = useMemo(() => assignmentOwners(config, current?.id ?? ''), [config, current?.id]);
   const used = new Set(owners.map(o => o.entityId));
   const proposals = useMemo(() => current ? suggestFloorplanMatches(
-    config.model!.floorplan!.objects.map(o => showAssigned || o.id === current.id ? { ...o, entityId: '' } : o), inventory.entities, config.rooms,
-  ).get(current.id)?.filter(p => (showAssigned || !owners.some(o => o.entityId === p.entity.entity_id) || p.entity.entity_id === current.entityId) && (p.score >= 25 || p.entity.entity_id === current.entityId)) ?? [] : [], [config, current, inventory, showAssigned, owners]);
+    config.model!.floorplan!.objects.map(o => showAssigned || o.id === current.id ? { ...o, entityId: '' } : o), inventory.entities, config.rooms ?? [], t,
+  ).get(current.id)?.filter(p => (showAssigned || !owners.some(o => o.entityId === p.entity.entity_id) || p.entity.entity_id === current.entityId) && (p.score >= 25 || p.entity.entity_id === current.entityId)) ?? [] : [], [config, current, inventory, showAssigned, owners, t]);
   const options = inventory.entities.filter(e => (current?.door ? isDoorContact(e) : current?.appliance ? /^(sensor|binary_sensor|switch|input_boolean)\./.test(e.entity_id) : e.entity_id.startsWith(`${current?.domain ?? 'light'}.`)) && !e.group && !e.disabled);
   const visibleOptions = options.filter(e => showAssigned || !used.has(e.entity_id) || e.entity_id === current?.entityId);
   const selectedEntity = visibleOptions.find(e => e.entity_id === selected);
@@ -59,7 +60,7 @@ export default function VisualMatchingGuide({ scene, initialConfig, onSave, onCl
   const reload = async () => {
     const serial = ++request.current; setLoading(true); setError('');
     try { const result = await loadInventory(); if (serial === request.current) setInventory(result); }
-    catch (e) { if (serial === request.current) setError(e instanceof Error ? e.message : t('matching.loadFailed')); }
+    catch (e) { if (serial === request.current) setError(errorText(e, t, 'matching.loadFailed')); }
     finally { if (serial === request.current) setLoading(false); }
   };
   useEffect(() => { void reload(); return () => { request.current++; }; }, [loadInventory]);
@@ -116,7 +117,7 @@ export default function VisualMatchingGuide({ scene, initialConfig, onSave, onCl
         const next = saveFloorplanAssignment(config, manifest, current.id, showAssigned); onSave(next); setConfig(next);
       }
       setReviewed(r => ({ ...r, [current.id]: decision })); setIndex(i => i+1); setError('');
-    } catch (e) { setError(e instanceof Error ? e.message : t('matching.saveFailed')); }
+    } catch (e) { setError(errorText(e, t, 'matching.saveFailed')); }
   };
   const objectIcon = (object: FloorplanObject | undefined, size: number) => object?.coffee ? <Coffee size={size}/> : object?.echo ? <EchoIcon kind={object.echo.kind} size={size}/> : object?.domain === 'fan' ? <Fan size={size}/> : object?.statusIndicator ? <Cigarette size={size}/> : object?.doorLock ? <LockKeyhole size={size}/> : object?.door ? <DoorOpen size={size}/> : <Lightbulb size={size}/>;
   const kind = category === 'light' ? 'lights' : 'devices';
@@ -171,9 +172,9 @@ export default function VisualMatchingGuide({ scene, initialConfig, onSave, onCl
           <label className="matching-field">{t('matching.appliance.remaining')}<EntityPicker value={remainingEntityId} onChange={setRemainingEntityId} entities={inventory.entities.filter(e=>e.entity_id.startsWith('sensor.'))} placeholder={t('matching.appliance.remainingPlaceholder')}/></label>
           <label className="matching-field">{t('matching.appliance.program')}<EntityPicker value={programEntityId} onChange={setProgramEntityId} entities={inventory.entities.filter(e=>/^(sensor|select)\./.test(e.entity_id))} placeholder={t('matching.appliance.programPlaceholder')}/></label>
           {current.appliance.kind === 'washer' && <>
-            <p>Steuerung: leer lassen für automatische Erkennung am zugeordneten Gerät.</p>
-            {([{ key: 'programSelectEntityId', label: 'Programmauswahl', domain: 'select.' }, { key: 'startEntityId', label: 'Start', domain: 'button.' }, { key: 'stopEntityId', label: 'Stopp / Reset', domain: 'button.' }] as const).map(field =>
-              <label key={field.key} className="matching-field">{field.label}<EntityPicker value={applianceControls[field.key]} onChange={value => setApplianceControls(previous => ({ ...previous, [field.key]: value }))} entities={inventory.entities.filter(entity => entity.entity_id.startsWith(field.domain))} placeholder="Automatisch" /></label>)}
+            <p>{t('matching.appliance.controlHint')}</p>
+            {([{ key: 'programSelectEntityId', label: t('matching.appliance.programSelect'), domain: 'select.' }, { key: 'startEntityId', label: t('matching.appliance.start'), domain: 'button.' }, { key: 'stopEntityId', label: t('matching.appliance.stop'), domain: 'button.' }] as const).map(field =>
+              <label key={field.key} className="matching-field">{field.label}<EntityPicker value={applianceControls[field.key]} onChange={value => setApplianceControls(previous => ({ ...previous, [field.key]: value }))} entities={inventory.entities.filter(entity => entity.entity_id.startsWith(field.domain))} placeholder={t('matching.appliance.automatic')} /></label>)}
           </>}
           <label className="matching-field">{t('matching.appliance.finished')}<EntityPicker value={finishedEntityId} onChange={setFinishedEntityId} entities={inventory.entities.filter(e=>/^(input_boolean|binary_sensor)\./.test(e.entity_id))} placeholder={t('matching.appliance.finishedPlaceholder')}/></label>
         </details>}
@@ -182,7 +183,7 @@ export default function VisualMatchingGuide({ scene, initialConfig, onSave, onCl
           <label className="matching-field">{t('matching.lumens')}<input type="number" min="1" max="100000" value={calibration.lumens ?? Math.round(current.emitters.reduce((sum,e)=>sum+e.lumens,0))} onChange={e=>{const v=Number(e.target.value);if(v>0&&v<=100000)setCalibration(c=>({...c,lumens:v}));}}/></label>
           <label className="matching-field">{t('matching.range')}<input type="number" min="0.1" max="100" step="0.1" value={calibration.range ?? current.emitters[0].range} onChange={e=>{const v=Number(e.target.value);if(v>0&&v<=100)setCalibration(c=>({...c,range:v}));}}/></label>
         </details>}
-        {inventory.note && <p className="matching-note">{inventory.note}</p>}
+        {inventory.note && <p className="matching-note">{t(inventory.note)}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="matching-actions"><button className="matching-primary" disabled={loading || !selectedEntity} onClick={() => advance('confirmed')}>{t('matching.confirm')}</button><button onClick={() => advance('skipped')}>{t('matching.skip')}</button></div>
         <div className="matching-secondary"><button disabled={index === 0} onClick={() => setIndex(i => i-1)}>{t('common.back')}</button><button onClick={() => advance('unassigned')}>{t('matching.saveWithout')}</button><button disabled={loading} onClick={() => void reload()}>{t('matching.reload')}</button></div>

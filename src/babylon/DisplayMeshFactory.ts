@@ -4,6 +4,7 @@ import { itCameraUrl, stillProxyUrl } from '../services/itCamera';
 import { getSetting } from '../services/settingsStore';
 import { buildWsUrl } from '../services/haWebSocket';
 import { drawTVMediaScreen } from './TVMediaScreen';
+import { storedTranslate } from '../i18n/translate';
 import { VisibleScreenUpdates } from './VisibleScreenUpdates';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture.js';
@@ -272,6 +273,9 @@ function drawSegmentText(ctx: CanvasRenderingContext2D, text: string, x: number,
   ctx.restore();
 }
 
+/** Draw a display again with the states it shows now, e.g. after the language changed. */
+export function redrawDisplay(entry: DisplayMeshEntry): void { iconRedraws.get(entry)?.(); }
+
 export function updateDisplayTexture(
   entry: DisplayMeshEntry,
   states: Record<string, HAState>,
@@ -498,7 +502,7 @@ function updateRoutedTV(entry: DisplayMeshEntry, states: Record<string, HAState>
   }
   runtime.states = states;
   if (!runtime.updates!.visible) return;
-  const content = resolveTVScreen(states, route);
+  const content = resolveTVScreen(states, route, storedTranslate);
   const settings = getSetting('connection').haSettings;
   const base = settings.url ? buildWsUrl(settings.url, settings.port).replace(/^ws/, 'http') : '';
   // Locally generated frames (day demo) need neither a proxy nor a network request.
@@ -547,7 +551,7 @@ function updateRoutedTV(entry: DisplayMeshEntry, states: Record<string, HAState>
   const key = JSON.stringify({ ...content, position: content.position===undefined ? undefined : Math.floor(content.position), loaded: !!runtime.loaded });
   if (key === entry.lastText) return;
   entry.lastText = key;
-  drawTVMediaScreen(entry.texture.getContext() as unknown as CanvasRenderingContext2D, content, runtime.loaded, !!local);
+  drawTVMediaScreen(entry.texture.getContext() as unknown as CanvasRenderingContext2D, content, storedTranslate, runtime.loaded, !!local);
   entry.material.disableLighting = true;
   // StandardMaterial adds emissiveColor to the texture; white would wash it out.
   entry.material.emissiveColor.set(0,0,0);

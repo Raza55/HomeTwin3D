@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFloorplanManifest, validateManifest, mergeFloorplan, applyFloorplanMappings, exportFloorplanBindings, importFloorplanBindings } from '../src/services/floorplanImport.ts';
+import { TextError, errorText } from '../src/services/textError.ts';
+import { TEXTS, de, en } from './translate.mjs';
 
 const object = (id, domain = 'light', entityId = '') => ({ id, domain, entityId, label: id,
   position: { x: -2, y: 1.4, z: 3 }, size: { width: 1.2, height: 1.8, depth: .03 }, rotationY: 45 });
@@ -31,6 +33,32 @@ test('rejects duplicate IDs, wrong domains and non-finite transforms', () => {
   assert.throws(() => validateManifest(manifest(object('a', 'cover', 'light.bad'))));
   const bad = object('b'); bad.position.x = Infinity;
   assert.throws(() => validateManifest(manifest(bad)));
+});
+test('import errors are shown in the chosen language', async () => {
+  const caught = async run => { try { await run(); } catch (error) { return error; } };
+  const appliance = extra => manifest({ ...object('a', 'sensor', 'sensor.a'), appliance: { kind: 'washer', ...extra } });
+  const cases = [
+    [() => readFloorplanManifest(new Blob(['BLENDER'])), 'Keine gültige GLB-2.0-Datei. Bitte in Blender als 3Dash GLB exportieren.', 'Not a valid GLB 2.0 file. Please export it from Blender as 3Dash GLB.'],
+    [() => validateManifest({}), 'Ungültiges oder nicht unterstütztes Blender-Manifest.', 'Invalid or unsupported Blender manifest.'],
+    [() => validateManifest(appliance({ kind: 'oven' })), 'Ungültige Einstellungen für Waschmaschine oder Trockner.', 'Invalid settings for the washing machine or dryer.'],
+    [() => importFloorplanBindings(config(), {}), 'Keine gültige 3Dash-Zuordnungsdatei.', 'Not a valid 3Dash assignment file.'],
+    [() => mergeFloorplan(config(), manifest(object('a', 'cover', 'cover.one'), object('b', 'cover', 'cover.one'))), 'Rollo-Entity cover.one ist mehrfach zugeordnet. Bitte einzelne Cover verwenden.', 'Blind entity cover.one is assigned more than once. Please use individual covers.'],
+  ];
+  for (const [run, german, english] of cases) {
+    const error = await caught(run);
+    assert.ok(error instanceof TextError);
+    assert.deepEqual([errorText(error, de), errorText(error, en)], [german, english]);
+  }
+  assert.equal(errorText(new Error('Quota exceeded'), de), 'Quota exceeded', 'foreign errors keep their message');
+  assert.equal(errorText('broken', en), 'Failed');
+  assert.equal(errorText(undefined, en, 'matching.saveFailed'), 'Saving failed.');
+});
+test('every import error is a text key: none carries a sentence of its own', () => {
+  for (const file of ['floorplanImport', 'floorplanReassignment', 'matchingInventory', 'vacuumPosition', 'itState']) {
+    const source = readFileSync(new URL(`../src/services/${file}.ts`, import.meta.url), 'utf8');
+    assert.equal(source.match(/new Error\(/), null, file);
+    for (const [, key] of source.matchAll(/new TextError\('([^']+)'/g)) assert.ok(TEXTS['de-DE'][key] && TEXTS['en-GB'][key], key);
+  }
 });
 test('unassigned objects remain available without fake HA entities', () => {
   const result = mergeFloorplan(config(), manifest(object('lamp'), object('blind', 'cover')));

@@ -7,6 +7,7 @@ import { useLatest, useMapMarkers } from './useMapMarkers';
 import { itStatus, itMetric, itActionAvailable, itCommand, itNeedsConfirmation, itPrimaryAction, validateIT, ITConfigError } from '../services/itState';
 import { getActiveHAConnection } from '../services/haWebSocket';
 import { commandErrorText } from '../services/commandError';
+import { errorText } from '../services/textError';
 import { useLanguage } from '../contexts/LanguageContext';
 import EntityPicker from './EntityPicker';
 import './ITMarkers.css';
@@ -74,7 +75,7 @@ export default function ITMarkers({scene,config,states,connected,open,onOpen,onS
   })}{current&&<div className="it-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget&&!draft)onOpen(null);}}><section className={`it-popup ${current.it!.kind==='rack'?'is-rack':''}`} role="dialog" aria-modal="true" aria-label={current.label}>
     <header><Server size={20}/><div><strong>{current.label}</strong><small>{current.room} · {draft?t('popup.it.assignEntities'):t('popup.it.overview')}</small></div><button aria-label={t('popup.it.assign')} disabled={busy} onClick={()=>{setDraft(structuredClone(current.it!));setConfirmation(null);}}><Pencil size={17}/></button><button aria-label={t('popup.it.close')} onClick={()=>onOpen(null)}><X size={20}/></button></header>
     {!connected&&<p className="it-warning">{t('popup.haOffline')}</p>}
-    {draft?<form onSubmit={e=>{e.preventDefault();try{validateIT(draft);onSave(current.id,draft);setDraft(null);setError('');}catch(e){setError(e instanceof ITConfigError?`${e.name}: ${t(`popup.it.invalid.${e.part}`)}`:String(e));}}}>
+    {draft?<form onSubmit={e=>{e.preventDefault();try{validateIT(draft);onSave(current.id,draft);setDraft(null);setError('');}catch(e){setError(e instanceof ITConfigError?`${e.name}: ${errorText(e,t)}`:String(e));}}}>
       {draft.devices.map((d,i)=><fieldset key={d.id}><legend>{d.label}</legend>
         <label>{t('popup.it.statusEntity')}<EntityPicker value={d.statusEntityId} onChange={v=>change(i,n=>{n.statusEntityId=v;})} entities={options.filter(e=>/^(switch|binary_sensor|sensor|device_tracker)\./.test(e.entity_id))}/></label>
         <label>{t('popup.it.statusMode')}<select value={d.statusMode} onChange={e=>change(i,n=>{n.statusMode=e.target.value as ITDevice['statusMode'];})}><option value="power">{t('popup.it.mode.power')}</option><option value="connection">{t('popup.it.mode.connection')}</option><option value="telemetry">{t('popup.it.mode.telemetry')}</option></select></label>

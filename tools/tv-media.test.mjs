@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LIVING_ROOM_TV as route, resolveTVScreen, displayStateDependencies, mediaArtworkUrl, mediaTime } from '../src/services/tvMedia.ts';
+import { LIVING_ROOM_TV as route, resolveTVScreen as resolve, displayStateDependencies, mediaArtworkUrl, mediaTime } from '../src/services/tvMedia.ts';
+import { TEXTS, de, en } from './translate.mjs';
+const resolveTVScreen=(states,config,at,t=de)=>resolve(states,config,t,at);
 const now=Date.parse('2026-09-27T19:00:10Z');
 const state=(entity_id,value,attributes={})=>({entity_id,state:value,attributes});
 const fixture=()=>({
@@ -126,4 +128,39 @@ test('apps without metadata or image (Netflix) surface the app as title and bran
   delete states[route.remote];delete states[route.shield];
   assert.equal(resolveTVScreen(states,route,now).app,undefined);
   assert.equal(appBrand('Some Unknown App'),undefined);assert.equal(appBrand(undefined),undefined);
+});
+test('the screen texts follow the language; symbols and pictures do not depend on it',()=>{
+  const situations=[[{},'Wiedergabe','Playing'],[{shield:'paused'},'Pausiert','Paused'],[{shield:'buffering'},'Lädt …','Loading …'],[{shield:'idle',remote:'on'},'Bereit','Ready'],
+    [{source:'PC'},'Verbunden','Connected'],[{source:'Playststion'},'Verbunden','Connected'],[{source:''},'Quelle unbekannt','Unknown source'],[{television:'off'},'Aus','Off']];
+  for(const [change,german,english] of situations) {
+    const states=fixture();
+    if(change.source!==undefined)states[route.receiver].attributes.source=change.source;
+    if(change.shield)states[route.shield].state=change.shield;
+    if(change.television)states[route.television].state=change.television;
+    if(change.remote)states[route.remote]=state(route.remote,change.remote,{app_id:'com.google.android.tvlauncher'});
+    const a=resolveTVScreen(states,route,now,de), b=resolveTVScreen(states,route,now,en);
+    assert.equal(a.status,german);assert.equal(b.status,english);
+    assert.deepEqual({...a,status:'',subtitle:'',app:''},{...b,status:'',subtitle:'',app:''});
+    assert.equal(a.playback,['Playing','Paused','Loading …'].includes(english)?change.shield??'playing':undefined);
+    if(change.remote)assert.deepEqual([a.subtitle,b.subtitle],['Startbildschirm','Home screen']);
+  }
+  assert.deepEqual([de,en].map(t=>resolveTVScreen({},route,now,t).subtitle),['Verbindung nicht verfügbar','Connection unavailable']);
+});
+test('the drawn screen contains only texts of its language',async()=>{
+  const {drawTVMediaScreen}=await import('../src/babylon/TVMediaScreen.ts');
+  const drawn=(content,t)=>{
+    const texts=[], gradient={addColorStop(){}};
+    const ctx=new Proxy({},{get:(own,name)=>name in own?own[name]:name==='fillText'?text=>texts.push(text):name==='measureText'?text=>({width:text.length*8}):/^create/.test(name)?()=>gradient:()=>{},set:(own,name,value)=>{own[name]=value;return true;}});
+    drawTVMediaScreen(ctx,content,t);return texts;
+  };
+  const states=fixture();
+  assert.ok(drawn(resolveTVScreen(states,route,now,de),de).includes('▶  Wiedergabe'));
+  assert.ok(drawn(resolveTVScreen(states,route,now,en),en).includes('▶  Playing'));
+  states[route.shield].state='paused';assert.ok(drawn(resolveTVScreen(states,route,now,en),en).includes('Ⅱ  Paused'));
+  states[route.receiver].attributes.source='PC';
+  assert.ok(drawn(resolveTVScreen(states,route,now,de),de).includes('HDMI-Eingang aktiv'));
+  assert.ok(drawn(resolveTVScreen(states,route,now,en),en).includes('HDMI input active'));
+  assert.ok(drawn(resolveTVScreen({},route,now,de),de).includes('WOHNZIMMER'));
+  assert.ok(drawn(resolveTVScreen({},route,now,en),en).includes('LIVING ROOM'));
+  assert.ok(Object.keys(TEXTS['de-DE']).filter(key=>key.startsWith('tvScreen.')).length>=13);
 });

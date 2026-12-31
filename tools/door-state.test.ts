@@ -68,7 +68,7 @@ test('door matching admits contacts and excludes known motion sensors and switch
   const proposals = suggestFloorplanMatches([{ ...manifest.objects[0], entityId: '' }], [
     { entity_id: 'binary_sensor.window', friendly_name: 'Fenstertür Essplatz', deviceClass: 'window' },
     { entity_id: 'binary_sensor.motion', friendly_name: 'Fenstertür Essplatz', deviceClass: 'motion' },
-  ]).get('door')!;
+  ], [], de).get('door')!;
   assert.equal(proposals.length, 1);assert.equal(proposals[0].entity.entity_id, 'binary_sensor.window');
 });
 
@@ -115,7 +115,7 @@ test('exclusive reassignment is opt-in for every device category and survives re
     const before = JSON.stringify(config);
     const draft = structuredClone(plan);draft.objects[1].entityId = entityId;
     assert.equal(assignmentOwners(config, 'new').length, 2);
-    assert.throws(() => saveFloorplanAssignment(config, draft, 'new', false), /bereits zugeordnet/);
+    assert.throws(() => saveFloorplanAssignment(config, draft, 'new', false), { message: 'floorplan.error.alreadyAssigned' });
     assert.equal(JSON.stringify(config), before);
     const transferred = saveFloorplanAssignment(config, draft, 'new', true);
     assert.equal(transferred.model!.floorplan!.objects[0].entityId, '');
@@ -158,7 +158,7 @@ test('entrance contact and lock survive backup and reimport without device contr
   const proposals = suggestFloorplanMatches([{ ...lock, entityId: '' }], [
     { entity_id: 'lock.front', friendly_name: 'Haustür Schloss' },
     { entity_id: 'binary_sensor.front', friendly_name: 'Haustür Schloss', deviceClass: 'door' },
-  ]).get('lock')!;
+  ], [], de).get('lock')!;
   assert.equal(proposals.length, 1);
   assert.equal(proposals[0].entity.entity_id, 'lock.front');
 });

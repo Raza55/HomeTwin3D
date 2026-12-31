@@ -6,13 +6,13 @@ import { entitiesIn } from './check-public-data.mjs';
 import { ensisChannel, lightClusterName } from '../src/services/lightClusters.ts';
 
 const german = TEXTS['de-DE'], english = TEXTS['en-GB'];
-const own = key => /^(popup\.|dashboard\.(plan$|walkBar|navMouse|navKey|navTouch))/.test(key);
+const own = key => /^((popup|matching|floorplan|blenderSources|tvScreen)\.|dashboard\.(plan$|walkBar|navMouse|navKey|navTouch))/.test(key);
 const source = readdirSync(new URL('../src/', import.meta.url), { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && /\.tsx?$/.test(entry.name))
   .map(entry => readFileSync(`${entry.parentPath}/${entry.name}`, 'utf8')).join('\n');
 // Keys written out in the code, and the fixed beginnings of keys that end in a state or an action.
-const literal = [...new Set([...source.matchAll(/['"`]((?:popup|dashboard)\.[\w.]*\w)['"`]/g)].map(m => m[1]).filter(own))];
-const prefixes = [...new Set([...source.matchAll(/`((?:popup|dashboard)\.[\w.]*\.)\$\{/g)].map(m => m[1]).filter(own))];
+const literal = [...new Set([...source.matchAll(/['"`]((?:popup|matching|floorplan|blenderSources|tvScreen|dashboard)\.[\w.]*\w)['"`]/g)].map(m => m[1]).filter(own))];
+const prefixes = [...new Set([...source.matchAll(/`((?:popup|matching|floorplan|blenderSources|tvScreen|dashboard)\.(?:[\w.]*\.)?)\$\{/g)].map(m => m[1]).filter(own))];
 
 test('both languages have the same texts with the same placeholders', () => {
   assert.deepEqual(Object.keys(english).sort(), Object.keys(german).sort());

@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
 import { uploadModel } from '../../../services/configApi';
+import { errorText } from '../../../services/textError';
 import { getSharedPin, isSharedEnabled } from '../../../services/sharedStore';
 import { SIMULATION_MODEL_URL } from '../../../data/simulationData';
 import { useTranslation } from '../../../contexts/LanguageContext';
@@ -47,7 +48,7 @@ export default function ModelUploadStep({ onComplete }: Props) {
       setUploading(false);
       onComplete();
     } catch (error) {
-      setError(error instanceof Error ? error.message : t('onboarding.uploadFailed'));
+      setError(errorText(error, t, 'onboarding.uploadFailed'));
       setUploading(false);
     }
   };

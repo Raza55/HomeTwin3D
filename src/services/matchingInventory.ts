@@ -2,7 +2,9 @@ import type { HAState, LightType } from '../types';
 import { getActiveHAConnection } from './haWebSocket.ts';
 import { invalidateRegistries, registryList } from './haRegistry.ts';
 import type { MatchEntity } from './floorplanMatching';
+import { TextError } from './textError.ts';
 
+/** `note` is a text key, empty when everything could be read. */
 export interface MatchingInventory { entities: MatchEntity[]; lightTypes: Record<string, LightType>; note: string }
 /**
  * Entities with their rooms and devices. A caller that brings the states it needs gets them
@@ -10,11 +12,11 @@ export interface MatchingInventory { entities: MatchEntity[]; lightTypes: Record
  */
 export async function loadMatchingInventory(known?: HAState[]): Promise<MatchingInventory> {
   const ha = getActiveHAConnection();
-  if (!ha?.isConnected) throw new Error('Bitte Home Assistant verbinden und erneut laden.');
+  if (!ha?.isConnected) throw new TextError('matching.haOffline');
   if (!known) invalidateRegistries(ha);
   const raw = known ?? await ha.request({ type: 'get_states' });
   // The demo connection answers every request with an empty object.
-  if (!Array.isArray(raw)) throw new Error('Diese Verbindung liefert keine Entity-Liste (z. B. im Demo-Modus). Bitte im Live-Modus zuordnen.');
+  if (!Array.isArray(raw)) throw new TextError('matching.noEntityList');
   const states = raw as HAState[];
   const registry = await Promise.allSettled([
     registryList(ha, 'area'), registryList(ha, 'device'), registryList(ha, 'entity'),
@@ -29,7 +31,7 @@ export async function loadMatchingInventory(known?: HAState[]): Promise<Matching
     const rgb = modes.some(m => ['rgb', 'rgbw', 'rgbww', 'xy', 'hs'].includes(m));
     lightTypes[s.entity_id] = rgb ? (modes.includes('color_temp') || modes.includes('rgbww') ? 'rgbw' : 'rgb') : modes.includes('color_temp') ? 'warmCold' : modes.includes('brightness') ? 'dimmeable' : 'toggle';
   }
-  return { lightTypes, note: registry.some(r => r.status === 'rejected') ? 'Raumregister teilweise nicht verfügbar. Vorschläge nutzen die verfügbaren Angaben.' : '',
+  return { lightTypes, note: registry.some(r => r.status === 'rejected') ? 'matching.areasIncomplete' : '',
     entities: states.map(s => {
       const entry = registered.get(s.entity_id), device = devices.get(entry?.device_id ?? '');
       const areaId = entry?.area_id || device?.area_id;

@@ -1,11 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import translations from '../i18n/translations.json';
+import { translate } from '../i18n/translate';
 import { getSetting, updateSettings, type LanguageCode } from '../services/settingsStore';
 
 type TranslationParams = Record<string, string | number>;
-type TranslationMap = Record<string, string>;
 
-const DICTIONARIES = translations as Record<LanguageCode, TranslationMap>;
 const SUPPORTED_LANGUAGES: LanguageCode[] = ['de-DE', 'en-GB'];
 
 interface LanguageContextValue {
@@ -15,20 +13,12 @@ interface LanguageContextValue {
   t: (key: string, params?: TranslationParams) => string;
 }
 
-function interpolate(template: string, params?: TranslationParams): string {
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => {
-    const value = params[key];
-    return value === undefined ? `{${key}}` : String(value);
-  });
-}
-
 // Without a provider (QA harnesses) components still get German texts.
 const LanguageContext = createContext<LanguageContextValue>({
   language: 'de-DE',
   languages: SUPPORTED_LANGUAGES,
   setLanguage: () => {},
-  t: (key, params) => interpolate(DICTIONARIES['de-DE']?.[key] ?? key, params),
+  t: (key, params) => translate('de-DE', key, params),
 });
 
 function isLanguageCode(value: string | undefined): value is LanguageCode {
@@ -51,10 +41,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const t = useCallback(
-    (key: string, params?: TranslationParams) => {
-      const template = DICTIONARIES[language]?.[key] ?? DICTIONARIES['en-GB']?.[key] ?? key;
-      return interpolate(template, params);
-    },
+    (key: string, params?: TranslationParams) => translate(language, key, params),
     [language],
   );
 

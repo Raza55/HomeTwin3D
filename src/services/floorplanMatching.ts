@@ -1,4 +1,4 @@
-import type { FloorplanObject, RoomConfig } from '../types';
+import type { FloorplanObject, RoomConfig, Translate } from '../types';
 
 export interface MatchEntity {
   entity_id: string;
@@ -60,7 +60,7 @@ function contains(room: RoomConfig, o: FloorplanObject): boolean {
 }
 
 /** Scores are evidence weights, not probabilities. Never infer HA coordinates from names. */
-export function suggestFloorplanMatches(objects: FloorplanObject[], entities: MatchEntity[], rooms: RoomConfig[] = []): Map<string, MatchProposal[]> {
+export function suggestFloorplanMatches(objects: FloorplanObject[], entities: MatchEntity[], rooms: RoomConfig[], t: Translate): Map<string, MatchProposal[]> {
   const used = new Set(objects.map(o => o.entityId).filter(Boolean));
   const byId = new Map(entities.map(e => [e.entity_id, e]));
   const result = new Map<string, MatchProposal[]>();
@@ -82,26 +82,26 @@ export function suggestFloorplanMatches(objects: FloorplanObject[], entities: Ma
       const other = nameTokens.list;
       const nameScore = Math.max(similarityTokens(tokens, nameTokens.set), similarityTokens(tokens, cachedTokens(entity.deviceName ?? '').set) * .8);
       let score = Math.round(nameScore * 65);
-      if (nameScore) reasons.push(`Name: ${Math.round(nameScore*100)} % Übereinstimmung`);
+      if (nameScore) reasons.push(t('matching.reason.name', { percent: Math.round(nameScore*100) }));
       if (o.appliance) {
         const operating = /l[äa]uft|running|operating|in_progress/i.test(name+' '+entity.entity_id);
-        if(operating && nameScore > .2) { score += 35; reasons.push('Betriebssignal'); }
+        if(operating && nameScore > .2) { score += 35; reasons.push(t('matching.reason.running')); }
         if(/door|lock|t[üu]r|economy|stecker/i.test(name)) score -= 35;
       }
       let conflict = false;
       for (const [a,b] of [['links','rechts'], ['oben','unten']]) {
-        if ((tokens.includes(a) && other.includes(b)) || (tokens.includes(b) && other.includes(a))) { score -= 50; conflict = true; reasons.push('Widersprüchliche Richtung'); }
+        if ((tokens.includes(a) && other.includes(b)) || (tokens.includes(b) && other.includes(a))) { score -= 50; conflict = true; reasons.push(t('matching.reason.direction')); }
       }
       const numbers = tokens.filter(t => /^\d+$/.test(t));
       const otherNumbers = other.filter(t => /^\d+$/.test(t));
-      if (numbers.length && otherNumbers.length && !numbers.some(n => otherNumbers.includes(n))) { score -= 45; conflict = true; reasons.push('Abweichende Nummer'); }
+      if (numbers.length && otherNumbers.length && !numbers.some(n => otherNumbers.includes(n))) { score -= 45; conflict = true; reasons.push(t('matching.reason.number')); }
       if (o.haAreaId && entity.areaId) {
-        if (o.haAreaId === entity.areaId) { score += 30; reasons.push('Bestätigter HA-Raum'); }
-        else { score -= 55; conflict = true; reasons.push('Anderer HA-Raum'); }
-      } else if (entity.areaName && o.room && similarityTokens(roomTokens, cachedTokens(entity.areaName).set) >= .5) { score += 25; reasons.push(`Raum: ${entity.areaName}`); }
-      if (entity.areaId && spatialAreas.has(entity.areaId)) { score += 20; reasons.push('Position liegt in zugeordneter Raumfläche'); }
-      else if (entity.areaId && nearestArea === entity.areaId) { score += 8; reasons.push('Nähe zu bestätigtem Objekt desselben Planraums'); }
-      if (!reasons.length) reasons.push('Nur gleicher Gerätetyp – keine eindeutige Zuordnung');
+        if (o.haAreaId === entity.areaId) { score += 30; reasons.push(t('matching.reason.sameArea')); }
+        else { score -= 55; conflict = true; reasons.push(t('matching.reason.otherArea')); }
+      } else if (entity.areaName && o.room && similarityTokens(roomTokens, cachedTokens(entity.areaName).set) >= .5) { score += 25; reasons.push(t('matching.reason.areaName', { name: entity.areaName })); }
+      if (entity.areaId && spatialAreas.has(entity.areaId)) { score += 20; reasons.push(t('matching.reason.zone')); }
+      else if (entity.areaId && nearestArea === entity.areaId) { score += 8; reasons.push(t('matching.reason.near')); }
+      if (!reasons.length) reasons.push(t('matching.reason.typeOnly'));
       return { entity, score: Math.max(0, Math.min(100, score)), reasons, automatic: !conflict && nameScore >= .55 };
     }).sort((a,b) => b.score-a.score || a.entity.entity_id.localeCompare(b.entity.entity_id));
     proposals.forEach((p,i) => { p.automatic = p.automatic && i === 0 && p.score >= 75 && p.score - (proposals[1]?.score ?? 0) >= 15; });
@@ -110,6 +110,6 @@ export function suggestFloorplanMatches(objects: FloorplanObject[], entities: Ma
   // Competing objects must never win the same entity in one batch.
   const winners = new Map<string, number>();
   for (const p of result.values()) if (p[0]) winners.set(p[0].entity.entity_id, (winners.get(p[0].entity.entity_id) ?? 0) + 1);
-  for (const p of result.values()) if (p[0] && (winners.get(p[0].entity.entity_id) ?? 0) > 1) { p[0].automatic = false; p[0].reasons.push('Auch für ein anderes Planobjekt vorgeschlagen'); }
+  for (const p of result.values()) if (p[0] && (winners.get(p[0].entity.entity_id) ?? 0) > 1) { p[0].automatic = false; p[0].reasons.push(t('matching.reason.contested')); }
   return result;
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {itStatus,itMetric,itCommand,itNeedsConfirmation,itPrimaryAction,validateIT,ITConfigError} from '../src/services/itState.ts';
+import {errorText} from '../src/services/textError.ts';
 import { de, en } from './translate.mjs';
 import {applyFloorplanMappings,mergeFloorplan,validateManifest} from '../src/services/floorplanImport.ts';
 import {itCameraUrl,stillProxyUrl} from '../src/services/itCamera.ts';
@@ -37,15 +38,14 @@ test('Metrics follow the language: words, running time and decimal sign',()=>{
   assert.deepEqual(both({format:'uptime'},'2026-10-01T09:30:00Z'),['2 Std 30 Min','2 h 30 min']);
   assert.deepEqual(both({format:'uptime'},'2026-09-29T09:30:00Z'),['2 T 2 Std','2 d 2 h']);
 });
-test('An invalid assignment names its part: German for the import page, translatable for the popup',()=>{
+test('An invalid assignment names its part in the chosen language',()=>{
   const error=config=>{try{validateIT(config);}catch(e){return e;}};
   const cases=[[{kind:'pc',devices:[]},'devices'],[{kind:'pc',devices:[{...pc,statusEntityId:'nonsense'}]},'device'],[{kind:'pc',devices:[{...pc,screenshotEntityId:'sensor.cpu'}]},'camera'],
     [{kind:'pc',devices:[{...pc,actions:[{id:'power',label:'Power',kind:'toggle',entityId:'script.anything'}]}]},'actions']];
   for(const [config,part] of cases){
     const e=error(config);
-    assert.ok(e instanceof ITConfigError,part); assert.equal(e.part,part);
-    assert.equal(e.message,de(`popup.it.invalid.${part}`)); assert.equal(String(e),`Error: ${e.message}`);
-    assert.match(en(`popup.it.invalid.${part}`),/^Invalid /);
+    assert.ok(e instanceof ITConfigError,part); assert.equal(e.message,`popup.it.invalid.${part}`); assert.equal(e.name,'Error');
+    assert.match(errorText(e,de),/^Ungültige/); assert.match(errorText(e,en),/^Invalid /);
   }
 });
 test('Dashboard switches support explicit on AND off, never internet-access switches',()=>{

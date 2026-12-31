@@ -1,4 +1,5 @@
 import type { HAState, ITConfig, ITDevice, ITMetric, ITAction, Translate } from '../types';
+import { TextError } from './textError.ts';
 export const knownITState = (s?: HAState) => !!s && !['unknown','unavailable',''].includes(s.state);
 export function itStatus(device: ITDevice, states: Record<string, HAState>, connected: boolean): 'on' | 'off' | 'unknown' | 'unassigned' {
   if (!device.statusEntityId) return 'unassigned';
@@ -52,14 +53,9 @@ export function itPrimaryAction(device: ITDevice, states: Record<string, HAState
     : status === 'off' ? device.actions.find(a => a.kind === 'wake' || (a.kind === 'toggle' && states[a.entityId]?.state === 'off')) : undefined;
   return action && itActionAvailable(action, device, states, connected) ? action : null;
 }
-const INVALID = {
-  devices: 'Ungültige IT-Geräte', device: 'Ungültiges IT-Gerät', camera: 'Ungültige Bildschirm-Kamera',
-  metrics: 'Ungültige IT-Messwerte', actions: 'Ungültige IT-Bedienung', materials: 'Ungültige IT-Materialien',
-};
-/** The model import shows the message itself; the popup translates `part` (popup.it.invalid.*). */
-export class ITConfigError extends Error {
-  readonly part: keyof typeof INVALID;
-  constructor(part: keyof typeof INVALID) { super(INVALID[part]); this.part = part; }
+type ITConfigPart = 'devices' | 'device' | 'camera' | 'metrics' | 'actions' | 'materials';
+export class ITConfigError extends TextError {
+  constructor(part: ITConfigPart) { super(`popup.it.invalid.${part}`); }
 }
 export function validateIT(config: ITConfig): void {
   const entity = (v: unknown, domains: string) => typeof v === 'string' && (!v || new RegExp(`^(${domains})\\.[a-z0-9_]+$`).test(v));

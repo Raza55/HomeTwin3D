@@ -526,11 +526,11 @@ const LightForm = forwardRef<LightFormHandle, Props>(function LightForm({
         </div>
       </AccordionSection>
 
-      {!!editLight?.emitters?.length && <AccordionSection title="Lichtquellen aus Blender" defaultOpen>
-        <p>{editLight.emitters.length} Quellen · {Math.round(editLight.emitters.reduce((sum, e) => sum + e.lumens, 0))} lm gesamt</p>
-        <p>Die Lichtquellen liegen an den importierten Leuchtflächen. Ihre Werte kannst du in der Blender-Lichtübersicht im Editor kalibrieren.</p>
+      {!!editLight?.emitters?.length && <AccordionSection title={t('blenderSources.title')} defaultOpen>
+        <p>{t('blenderSources.total', { sources: editLight.emitters.length, lumens: Math.round(editLight.emitters.reduce((sum, e) => sum + e.lumens, 0)) })}</p>
+        <p>{t('blenderSources.where')}</p>
         {editLight.emitters.map((e, i) => <p key={i}>
-          {i + 1}. {e.kind === 'spot' ? 'Spot' : 'Punktlicht'} · {Math.round(e.lumens)} lm · {e.range} m
+          {i + 1}. {t(`blenderSources.${e.kind}`)} · {Math.round(e.lumens)} lm · {e.range} m
           {e.kind === 'spot' ? ` · ${e.angle ?? 100}°` : ''}<br />
           Position: {[e.position.x, e.position.y, e.position.z].map(v => v.toFixed(2)).join(' / ')} m
         </p>)}

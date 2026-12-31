@@ -1,5 +1,6 @@
 import type { TVScreenContent } from '../services/tvMedia';
-import { mediaTime, appBrand } from '../services/tvMedia';
+import type { Translate } from '../types';
+import { mediaTime, appBrand } from '../services/tvMedia.ts';
 
 function rounded(ctx: CanvasRenderingContext2D,x:number,y:number,w:number,h:number,r:number) {
   ctx.beginPath();ctx.roundRect(x,y,w,h,r);
@@ -67,7 +68,7 @@ function drawAppBackdrop(ctx:CanvasRenderingContext2D,brand:{label:string;color:
   ctx.restore();
 }
 
-export function drawTVMediaScreen(ctx:CanvasRenderingContext2D,content:TVScreenContent,artwork?:HTMLImageElement,bare=false):void {
+export function drawTVMediaScreen(ctx:CanvasRenderingContext2D,content:TVScreenContent,t:Translate,artwork?:HTMLImageElement,bare=false):void {
   const w=1024,h=576;
   ctx.save();ctx.clearRect(0,0,w,h);ctx.fillStyle='#030508';ctx.fillRect(0,0,w,h);
   if(content.kind==='off'){ctx.restore();return;}
@@ -98,13 +99,13 @@ export function drawTVMediaScreen(ctx:CanvasRenderingContext2D,content:TVScreenC
   } else if(content.kind==='shield' && appBrand(content.app)) drawAppBackdrop(ctx,appBrand(content.app)!);
   else if(content.kind!=='unavailable') drawInputArt(ctx,content.kind,accent);
   ctx.textBaseline='middle';ctx.textAlign='left';ctx.fillStyle=accent;ctx.font='600 18px system-ui';
-  ctx.fillText(fitText(ctx,content.kind==='shield'?(content.position!==undefined?'SHIELD  /  NOW PLAYING':'SHIELD'):content.kind==='unavailable'?'WOHNZIMMER':'HDMI  /  '+content.title.toUpperCase(),500),52,50);
+  ctx.fillText(fitText(ctx,content.kind==='shield'?(content.position!==undefined?'SHIELD  /  NOW PLAYING':'SHIELD'):content.kind==='unavailable'?t('tvScreen.room'):'HDMI  /  '+content.title.toUpperCase(),500),52,50);
   ctx.fillStyle='#f5f7fc';ctx.font='650 48px system-ui';
   const lines=titleLines(ctx,content.title,510);
   lines.forEach((line,i)=>ctx.fillText(line,52,206+i*58));
   ctx.fillStyle=accent;ctx.font='400 22px system-ui';ctx.fillText(fitText(ctx,content.subtitle,500),52,Math.max(298,206+lines.length*58+12));
   ctx.fillStyle='#e1e7f2';ctx.font='500 19px system-ui';
-  ctx.fillText((content.status==='Pausiert'?'Ⅱ  ':content.status==='Wiedergabe'?'▶  ':'')+content.status,52,439);
+  ctx.fillText((content.playback==='paused'?'Ⅱ  ':content.playback==='playing'?'▶  ':'')+content.status,52,439);
   if(content.duration!==undefined && content.position!==undefined) {
     const progress=Math.max(0,Math.min(1,content.position/content.duration));
     ctx.fillStyle='#ffffff29';rounded(ctx,52,484,920,5,2);ctx.fill();
@@ -112,7 +113,7 @@ export function drawTVMediaScreen(ctx:CanvasRenderingContext2D,content:TVScreenC
     ctx.font='400 17px system-ui';ctx.fillStyle='#c7d0de';ctx.fillText(mediaTime(content.position),52,520);
     ctx.textAlign='right';ctx.fillText(mediaTime(content.duration),972,520);
   } else {
-    ctx.fillStyle='#96a5bc';ctx.font='400 16px system-ui';ctx.fillText(content.kind==='pc'||content.kind==='playstation'?'HDMI-Eingang aktiv':'',52,520);
+    ctx.fillStyle='#96a5bc';ctx.font='400 16px system-ui';ctx.fillText(content.kind==='pc'||content.kind==='playstation'?t('tvScreen.hdmiActive'):'',52,520);
   }
   if(content.kind!=='unavailable') {
     const source=content.kind==='shield'?'SHIELD':content.kind==='pc'?'PC':content.kind==='playstation'?'PLAYSTATION':content.title.toUpperCase();

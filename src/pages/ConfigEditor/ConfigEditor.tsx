@@ -107,6 +107,7 @@ import {
 } from '../../utils/roomZoneBoolean';
 import { rankRoomEntities } from '../../utils/roomEntityPriority';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { errorText } from '../../services/textError';
 import { discoverHAAreas, type HAAreaRegistryEntry, type HARoomEntity } from '../../services/haAreaRegistry';
 import type { LightConfig, LightGroup, DisplayConfig, BlindConfig, ShadowWallConfig, SmartDeviceConfig, TubeConfig, LightPosition, ImportedModelObjectConfig, ModelObjectOverride, ModelObjectTransform, RoomConfig, RoomVirtualWall, RoomZonePoint } from '../../types';
 import './ConfigEditor.css';
@@ -2306,7 +2307,7 @@ export default function ConfigEditor() {
       } catch (e) {
         if (!disposed) {
           console.warn('[Editor] Init error:', e);
-          setModelLoadState({ phase: 'error', message: e instanceof Error ? e.message : String(e) });
+          setModelLoadState({ phase: 'error', message: errorText(e, t) });
         }
       }
     }

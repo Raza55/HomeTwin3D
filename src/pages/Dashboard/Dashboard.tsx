@@ -70,6 +70,7 @@ import {
   createDisplayMesh,
   removeDisplayMesh,
   updateDisplayTexture,
+  redrawDisplay,
   resolveDisplayAnimation,
   setDisplayAnimation,
   type DisplayMeshMap,
@@ -2169,6 +2170,11 @@ export default function Dashboard() {
   }, [dayDemo, sceneReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { dayDemoController?.setLanguage(language); }, [dayDemoController, language]);
+  // The television in the model draws its texts itself.
+  useEffect(() => {
+    Object.values(displayMeshMapRef.current).forEach(redrawDisplay);
+    sceneCtxRef.current?.requestRender();
+  }, [language]);
 
   const exitDayDemo = useCallback(() => {
     setDayDemo(false);

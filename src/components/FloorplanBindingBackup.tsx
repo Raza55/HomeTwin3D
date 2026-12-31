@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from '../contexts/LanguageContext';
 import { getConfig, updateConfig } from '../services/configApi';
 import { collectFloorplanBindings, exportFloorplanBindings, importFloorplanBindings } from '../services/floorplanImport';
+import { errorText } from '../services/textError';
 
 export default function FloorplanBindingBackup({ disabled, onApply }: { disabled?: boolean; onApply: () => void }) {
   const t = useTranslation();
@@ -25,7 +26,7 @@ export default function FloorplanBindingBackup({ disabled, onApply }: { disabled
         if (file.size > 5 * 1024 * 1024) throw new Error(t('floorplan.fileTooLarge'));
         const next = importFloorplanBindings(getConfig(), JSON.parse(await file.text()));
         updateConfig(next); setError(''); setMessage(t('floorplan.bindingsLoaded')); onApply();
-      } catch (e) { setError(e instanceof Error ? e.message : t('common.failed')); setMessage(''); }
+      } catch (e) { setError(errorText(e, t)); setMessage(''); }
     }} />
     {message && <p className="settings-inline-feedback success" role="status">{message}</p>}
     {error && <p className="settings-inline-feedback error" role="alert">{error}</p>}

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { suggestFloorplanMatches } from '../src/services/floorplanMatching.ts';
+import { suggestFloorplanMatches as suggest } from '../src/services/floorplanMatching.ts';
+import { de, en } from './translate.mjs';
+const suggestFloorplanMatches = (objects, entities, rooms = [], t = de) => suggest(objects, entities, rooms, t);
 // Digest of the large synthetic case, captured from the implementation before the token memo refactor.
 const REFERENCE_DIGEST = 'd4372bded0588800f5b117000e2abe8e052e0a776160e76875c648a878f5eb0c';
 const object = (id, label = 'Küchenspot 2', room = 'Küche') => ({ id, label, room, domain: 'light', entityId: '', position: { x: 0, y: 2, z: 0 } });
@@ -40,6 +42,16 @@ test('position evidence comes from containing mapped room, not arbitrary HA orde
 test('same device domain alone is never sufficient', () => {
   const result = suggestFloorplanMatches([object('a','Deckenpanel','Kind')], [entity('a','Schranklicht','Wohnzimmer')]).get('a');
   assert.equal(result[0].automatic,false);
+});
+test('the reasons follow the language, scores and order do not', () => {
+  const objects = [object('a'), object('b', 'Küchenspot links 3')], entities = [entity('a', 'Küchenspot 2'), entity('b', 'Küchenspot rechts 4'), entity('c', 'Regal', 'Bad')];
+  const german = suggestFloorplanMatches(objects, entities), english = suggestFloorplanMatches(objects, entities, [], en);
+  const plain = result => [...result].map(([id, list]) => [id, list.map(({ reasons, ...rest }) => [rest, reasons.length])]);
+  assert.deepEqual(plain(english), plain(german));
+  assert.ok(german.get('a')[0].reasons.includes('Name: 100 % Übereinstimmung'));
+  assert.ok(english.get('a')[0].reasons.includes('Name: 100% match'));
+  const reasons = [...english.values()].flat().flatMap(p => p.reasons);
+  assert.ok(reasons.includes('Conflicting direction') && reasons.includes('Different number') && reasons.includes('Area: Küche'));
 });
 test('large synthetic inventory keeps the reference output (token memo refactor guard)', () => {
   // Deterministic generator: any change of scores, reasons, order or automatic flags changes the digest.

@@ -1,4 +1,5 @@
 import type { FloorplanObject, HAState } from '../types';
+import { TextError } from './textError.ts';
 
 export type VacuumTracking = NonNullable<FloorplanObject['vacuum']>;
 /** Robot pose in model coordinates (metres, before model scale); `yaw` is the heading angle in the X/Z plane. */
@@ -12,7 +13,7 @@ export function validateVacuumTracking(value: unknown): void {
   const v = value as VacuumTracking;
   if (!v || typeof v !== 'object' || typeof v.positionEntityId !== 'string' || !/^vacuum\.[a-z0-9_]+$/.test(v.positionEntityId)
     || !Array.isArray(v.mapTransform) || v.mapTransform.length !== 6 || !v.mapTransform.every(finite)
-    || (v.restYawDeg !== undefined && !finite(v.restYawDeg))) throw new Error('Ungültige Saugroboter-Kartenzuordnung.');
+    || (v.restYawDeg !== undefined && !finite(v.restYawDeg))) throw new TextError('floorplan.error.robotMap');
 }
 
 /** Robot position from an `ecovacs.raw_get_positions` service response (map millimetres, heading in degrees). */

@@ -3,6 +3,14 @@
 
 Die letzten 10 Versionen, alle weiteren stehen im [vollständigen Verlauf](https://github.com/Raza55/HomeTwin3D/blob/main/CHANGELOG.md).
 
+## 0.5.110
+
+**Popups in der gewählten Sprache** (31.12.2026)
+
+- Die Popups für Lampen, Lampengruppen, Rollos, Lüfter, Lautsprecher, Kaffeemaschine, Saugroboter, Türen, Haushaltsgeräte, Hue Sync, TV Dial und IT erscheinen auf Englisch, wenn Englisch eingestellt ist. Bisher waren sie immer deutsch. Die deutschen Texte bleiben unverändert.
+- Das gilt auch für die Leiste im Rundgang, die Namen der Lampengruppen und die Warnungen bei schwacher Batterie und Wasserleck. Zahlen im IT Popup folgen der Schreibweise der Sprache.
+- Die Sprache wählt jeder Browser selbst unter Einstellungen, Darstellung, Sprache.
+
 ## 0.5.109
 
 **Weniger Rechenarbeit und klarer bei Störungen** (31.12.2026)
@@ -155,11 +163,3 @@ Die letzten 10 Versionen, alle weiteren stehen im [vollständigen Verlauf](https
 
 - Ein langer Druck auf ein Rollo im 3D-Modell fährt es direkt: ein geschlossenes Rollo öffnet, ein offenes oder teilweise offenes schließt, ein fahrendes hält an. Das gilt für Maus und Touch; ein kurzer Tipp öffnet weiterhin das Rollo-Popup, Ziehen dreht wie bisher die Kamera.
 - Der Marker eines Rollos entscheidet beim langen Druck nach derselben Regel, die jetzt die Position vor dem Zustandstext berücksichtigt. Ein Regressionstest (`test:cover`) sichert die Richtungsentscheidung ab.
-
-## 0.5.100
-
-**Google-Termine sofort sichtbar und bearbeitbar** (23.11.2026)
-
-- Nach dem Speichern, Ändern oder Löschen lädt der Kalender die Termine neu, sofort und nach einigen Sekunden noch einmal. Kalender wie Google melden eigene Änderungen nicht an bestehende Abos, neue Termine erschienen dort erst nach dem Neuladen.
-- Termine aus Kalendern ohne Bearbeitungsfunktion in Home Assistant (Google bietet nur Anlegen und Löschen) lassen sich jetzt ändern und löschen. Das Board legt die neue Fassung an und löscht danach die alte. Serientermine solcher Kalender bleiben schreibgeschützt.
-- Die Kalender-Einstellungen haben oben einen großen Schließen-Knopf, der beim Scrollen sichtbar bleibt. Tippen neben das Fenster schließt es ebenfalls.

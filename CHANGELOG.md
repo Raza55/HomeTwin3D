@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## 0.5.110 · Popups in der gewählten Sprache (31.12.2026)
+
+- Die Popups für Lampen, Lampengruppen, Rollos, Lüfter, Lautsprecher, Kaffeemaschine, Saugroboter, Türen, Haushaltsgeräte, Hue Sync, TV Dial und IT erscheinen auf Englisch, wenn Englisch eingestellt ist. Bisher waren sie immer deutsch. Die deutschen Texte bleiben unverändert.
+- Das gilt auch für die Leiste im Rundgang, die Namen der Lampengruppen und die Warnungen bei schwacher Batterie und Wasserleck. Zahlen im IT Popup folgen der Schreibweise der Sprache.
+- Die Sprache wählt jeder Browser selbst unter Einstellungen, Darstellung, Sprache.
+
 ## 0.5.109 · Weniger Rechenarbeit und klarer bei Störungen (31.12.2026)
 
 **Leistung**
